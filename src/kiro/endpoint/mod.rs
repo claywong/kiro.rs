@@ -152,19 +152,31 @@ const QUOTA_EXHAUSTED_REASONS: &[&str] = &[
 
 /// 默认的"请求额度耗尽"判断逻辑
 ///
-/// 同时识别顶层 `reason` 字段和嵌套 `error.reason` 字段。
+/// 识别顶层 `reason`、嵌套 `error.reason`，以及 OpenAI 风格错误体里的
+/// `error.code` / `code`（如 `kiro:monthly_request_count`）。
+/// 比较不区分大小写，并忽略 `kiro:` 这类命名空间前缀。
 /// 任一已知额度耗尽 reason 命中即返回 true。
 pub fn default_is_monthly_request_limit(body: &str) -> bool {
+    let is_quota_reason = |raw: &str| {
+        // 取最后一个 `:` 之后的部分，兼容 `kiro:monthly_request_count`
+        let name = raw.rsplit(':').next().unwrap_or(raw);
+        QUOTA_EXHAUSTED_REASONS
+            .iter()
+            .any(|r| name.eq_ignore_ascii_case(r))
+    };
+
     // 先快速字符串扫描，避免对 99% 不命中的响应体做 JSON 解析
-    if QUOTA_EXHAUSTED_REASONS.iter().any(|r| body.contains(r)) {
-        // 进一步用 JSON 解析确认 reason 字段而非偶然出现的子串
+    let lowered = body.to_ascii_lowercase();
+    if QUOTA_EXHAUSTED_REASONS
+        .iter()
+        .any(|r| lowered.contains(&r.to_ascii_lowercase()))
+    {
+        // 进一步用 JSON 解析确认 reason / code 字段而非偶然出现的子串
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
-            let top = value.get("reason").and_then(|v| v.as_str());
-            let nested = value.pointer("/error/reason").and_then(|v| v.as_str());
-            return [top, nested]
+            return ["/reason", "/error/reason", "/error/code", "/code"]
                 .into_iter()
-                .flatten()
-                .any(|r| QUOTA_EXHAUSTED_REASONS.contains(&r));
+                .filter_map(|ptr| value.pointer(ptr).and_then(|v| v.as_str()))
+                .any(is_quota_reason);
         }
         // body 是非 JSON 但包含关键词（兼容简单文本响应）
         return true;
@@ -617,6 +629,19 @@ mod tests {
     #[test]
     fn test_default_monthly_request_limit_false() {
         let body = r#"{"message":"nope","reason":"DAILY_REQUEST_COUNT"}"#;
+        assert!(!default_is_monthly_request_limit(body));
+    }
+
+    #[test]
+    fn test_default_monthly_request_limit_error_code_lowercase_namespaced() {
+        // 线上实际响应：额度标识在 error.code，小写且带 kiro: 前缀，无 reason 字段
+        let body = r#"{"error":{"message":"You have reached the limit.","type":"insufficient_quota","param":null,"code":"kiro:monthly_request_count"}}"#;
+        assert!(default_is_monthly_request_limit(body));
+    }
+
+    #[test]
+    fn test_default_monthly_request_limit_code_other_value_false() {
+        let body = r#"{"error":{"message":"nope","code":"kiro:daily_request_count"}}"#;
         assert!(!default_is_monthly_request_limit(body));
     }
 
