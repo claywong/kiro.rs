@@ -3920,6 +3920,12 @@ impl AdminService {
             in_use.push(proxy);
         }
         for cred in self.token_manager.credential_proxy_snapshot() {
+            // 已禁用的凭据不产生任何流量，其代理无需纳入健康检查：
+            // 登记进来只会以无认证的 autoDetected 条目污染代理池，
+            // 且会被前端随机分配抽到，导致导入/登录报网络错误。
+            if cred.disabled {
+                continue;
+            }
             for proxy in [cred.in_use_proxy, cred.recovery_proxy].into_iter().flatten() {
                 if !in_use.contains(&proxy) {
                     in_use.push(proxy);
