@@ -22,6 +22,9 @@ const OverviewPage = lazy(() =>
     default: m.OverviewPage,
   })),
 );
+const CostsPage = lazy(() =>
+  import("@/components/costs-page").then((m) => ({ default: m.CostsPage })),
+);
 const TraceLogPage = lazy(() =>
   import("@/components/trace-log-page").then((m) => ({
     default: m.TraceLogPage,
@@ -57,6 +60,7 @@ function readTabFromHash(): Tab {
   if (
     h === "credentials" ||
     h === "overview" ||
+    h === "costs" ||
     h === "traces" ||
     h === "kiroshop" ||
     h === "settings"
@@ -206,6 +210,7 @@ function AppMain({ onLogout, tab }: { onLogout: () => void; tab: Tab }) {
       }
     >
       {tab === "overview" && <OverviewPage />}
+      {tab === "costs" && <CostsPage />}
       {tab === "credentials" && <Dashboard onLogout={onLogout} embedded />}
       {tab === "traces" && <TraceLogPage />}
       {tab === "kiroshop" && <KiroshopPage />}

@@ -593,6 +593,11 @@ pub struct KiroCredentials {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled_reason: Option<String>,
 
+    /// 最近一次因额度耗尽被标记为 `QuotaExceeded` 的时间（RFC3339）。
+    /// 用于跨重启判定其耗尽所属计费周期以及余额快照是否为禁用后采样。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_exceeded_at: Option<String>,
+
     /// 当前凭据连续执行自愈的轮数。成功调用后清零。
     #[serde(default, skip_serializing_if = "is_zero")]
     pub self_heal_consecutive_rounds: u32,
@@ -735,6 +740,7 @@ impl std::fmt::Debug for KiroCredentials {
             .field("proxy_auto_assigned", &self.proxy_auto_assigned)
             .field("disabled", &self.disabled)
             .field("disabled_reason", &self.disabled_reason)
+            .field("quota_exceeded_at", &self.quota_exceeded_at)
             .field(
                 "self_heal_consecutive_rounds",
                 &self.self_heal_consecutive_rounds,
@@ -803,19 +809,22 @@ pub(crate) fn normalize_import_auth_method(raw: &str, token_endpoint: Option<&st
 ///
 /// `tokenEndpoint` 是外发 refreshToken 的目标，属新的信任边界；导入的凭据可能来自不可信
 /// 来源（如共享账号包），若指向内网/攻击者控制的主机会导致 refreshToken 泄露。故限制到
-/// 已知企业 IdP 主机（Microsoft Entra / Azure AD）。前导点锚定到真实子域边界，
+/// 已知企业 IdP 主机（Microsoft Entra / Azure AD、Okta）。前导点锚定到真实子域边界，
 /// `evil-microsoftonline.com` 无法命中。新增其它 IdP 时扩展此列表。
 pub const ALLOWED_EXTERNAL_IDP_SUFFIXES: &[&str] = &[
     ".microsoftonline.com",
     ".microsoftonline.us",
     ".microsoftonline.cn",
+    ".okta.com",
+    ".oktapreview.com",
+    ".okta-emea.com",
 ];
 
-/// 校验企业 SSO IdP 端点 URL 是否可安全外发。
+/// 返回外部 IdP URL 所属的允许家族（`"microsoft"` / `"okta"`），同时执行完整的安全校验。
 ///
 /// 要求：可解析、必须 https、host 非 IP 字面量、host 命中 [`ALLOWED_EXTERNAL_IDP_SUFFIXES`]。
-/// 用于 Token 刷新（外发 refreshToken 前）与导入校验两处，防 SSRF / 凭据外泄。
-pub fn validate_external_idp_endpoint(raw_url: &str) -> Result<(), String> {
+/// OIDC discovery 会额外比对 issuer 与 discovered endpoint 属于同一家族，防止跨 IdP 重定向。
+pub fn external_idp_endpoint_family(raw_url: &str) -> Result<&'static str, String> {
     let url =
         reqwest::Url::parse(raw_url.trim()).map_err(|e| format!("IdP 端点 URL 无法解析: {}", e))?;
 
@@ -833,14 +842,26 @@ pub fn validate_external_idp_endpoint(raw_url: &str) -> Result<(), String> {
         return Err("IdP 端点 host 不能是 IP 字面量".to_string());
     }
 
-    if ALLOWED_EXTERNAL_IDP_SUFFIXES
+    if let Some(suffix) = ALLOWED_EXTERNAL_IDP_SUFFIXES
         .iter()
-        .any(|suffix| host.ends_with(suffix))
+        .find(|suffix| host.ends_with(*suffix))
     {
-        Ok(())
+        if suffix.contains("microsoftonline") {
+            Ok("microsoft")
+        } else {
+            Ok("okta")
+        }
     } else {
         Err(format!("IdP 端点 host {:?} 不在允许列表内", host))
     }
+}
+
+/// 校验企业 SSO IdP 端点 URL 是否可安全外发。
+///
+/// 要求：可解析、必须 https、host 非 IP 字面量、host 命中 [`ALLOWED_EXTERNAL_IDP_SUFFIXES`]。
+/// 用于 Token 刷新（外发 refreshToken 前）、导入校验与 OIDC discovery 三处，防 SSRF / 凭据外泄。
+pub fn validate_external_idp_endpoint(raw_url: &str) -> Result<(), String> {
+    external_idp_endpoint_family(raw_url).map(|_| ())
 }
 
 /// 凭据配置（支持单对象或数组格式）
@@ -1374,6 +1395,7 @@ mod tests {
             proxy_temporary_direct: false,
             disabled: false,
             disabled_reason: None,
+            quota_exceeded_at: None,
             self_heal_consecutive_rounds: 0,
             self_heal_total_count: 0,
             last_self_heal_at: None,
@@ -1659,6 +1681,7 @@ mod tests {
             proxy_temporary_direct: false,
             disabled: false,
             disabled_reason: None,
+            quota_exceeded_at: None,
             self_heal_consecutive_rounds: 0,
             self_heal_total_count: 0,
             last_self_heal_at: None,
@@ -1712,6 +1735,7 @@ mod tests {
             proxy_temporary_direct: false,
             disabled: false,
             disabled_reason: None,
+            quota_exceeded_at: None,
             self_heal_consecutive_rounds: 0,
             self_heal_total_count: 0,
             last_self_heal_at: None,
@@ -1879,6 +1903,7 @@ mod tests {
             proxy_temporary_direct: false,
             disabled: false,
             disabled_reason: None,
+            quota_exceeded_at: None,
             self_heal_consecutive_rounds: 0,
             self_heal_total_count: 0,
             last_self_heal_at: None,

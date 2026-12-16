@@ -81,6 +81,18 @@ pub fn build_client(
         .build()?)
 }
 
+/// 构建禁用自动重定向的 HTTP Client（用于 OIDC discovery，防止 3xx 跳转到非允许主机）
+pub fn build_client_no_redirect(
+    proxy: Option<&ProxyConfig>,
+    timeout_secs: u64,
+    tls_backend: TlsBackend,
+) -> anyhow::Result<Client> {
+    Ok(client_builder(proxy, tls_backend)?
+        .timeout(Duration::from_secs(timeout_secs))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?)
+}
+
 /// API streams need separate connection and idle deadlines; active reads reset
 /// the idle timer, so upstream silence is bounded without bounding the answer.
 ///
@@ -110,7 +122,17 @@ fn client_builder(
     proxy: Option<&ProxyConfig>,
     tls_backend: TlsBackend,
 ) -> anyhow::Result<reqwest::ClientBuilder> {
-    let mut builder = Client::builder();
+    // Keep warm HTTP/2 + TCP tunnels alive across the 5-minute AWS prompt-cache
+    // window so follow-up turns skip repeated SOCKS5 + TLS handshakes.
+    let mut builder = Client::builder()
+        .tcp_nodelay(true)
+        .tcp_keepalive(Some(Duration::from_secs(30)))
+        .pool_idle_timeout(Some(Duration::from_secs(300)))
+        .pool_max_idle_per_host(8)
+        .http2_keep_alive_interval(Some(Duration::from_secs(20)))
+        .http2_keep_alive_timeout(Duration::from_secs(10))
+        .http2_keep_alive_while_idle(true)
+        .http2_adaptive_window(true);
 
     match tls_backend {
         TlsBackend::Rustls => {

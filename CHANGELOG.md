@@ -6,9 +6,109 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-- 修复 #169：四个管理接口遵循运行时 apiDomain，kiro 使用 management 域；保留域内区域回退，不跨域回退。
-- 域切换及持久化失败回滚使模型缓存失效；兼容管理响应中的 null 数组。
-- 保留已存储的 Profile ARN；真实上游多账号/区域验证尚未执行。本修复不宣称解决 #170。
+## [0.9.11] - 2026-11-30
+
+主题：**Claude Code ToolSearch 结构化 `tool_reference` 透传、历史工具调用 ID 兼容映射，以及历史孤立或重复 `tool_result` 逐轮过滤**。本版汇总 `v0.9.10` 之后合并的 2 个 PR（#185、#186）与 1 笔边界加固提交（`594519d`），无需配置变更或数据迁移。
+
+### 🧰 Claude Code ToolSearch 结构化 `tool_reference` 透传
+
+> 来源：[PR #185](https://github.com/ZyphrZero/kiro.rs/pull/185)，提交人：[@hyzhengdl](https://github.com/hyzhengdl)，以及边界加固提交 [`594519d`](https://github.com/ZyphrZero/kiro.rs/commit/594519d)（[@ZyphrZero](https://github.com/ZyphrZero)），感谢贡献。
+
+- 保留 Claude Code 启用 MCP 工具延迟加载（`ToolSearch`）时在 `tool_result.content[]` 中返回的 `tool_reference` 结构化块，不再降级为 `[tool_reference content omitted: ...]` 占位文本或每轮回放重复输出 `WARN` 日志，并与混排的 `text`、`image` 内容块保持原有顺序。
+- `tool_reference.tool_name` 与 `tools[]` 工具定义共用同一套客户端至 Kiro 名称映射（含 `ClaudeCode` 模式内置工具名改写与超过 63 字节长工具名的确定性哈希缩短），响应流中仍通过原映射表恢复客户端工具名。
+- 提前拦截无效引用：缺少非空 `tool_name`、当前生成轮请求未携带对应工具定义、或对应工具定义因大小写不敏感去重被丢弃时，在发往上游前返回 HTTP 400 `invalid_request_error`；已进入历史轮次的 `tool_reference` 在后续 `/compact`（不携带 `tools`）或中途卸载 MCP 工具时保持原映射透传（`594519d`），避免历史引用锁死会话。
+- 将仅测试调用的 `ToolResult::success` 限定为 `#[cfg(test)]`，保持 Release 构建零警告。
+
+### 🔗 历史 `tool_use` ID 兼容映射与孤立 `tool_result` 过滤
+
+> 来源：[PR #186](https://github.com/ZyphrZero/kiro.rs/pull/186)，提交人：[@hyzhengdl](https://github.com/hyzhengdl)，感谢贡献。
+
+- 将客户端历史 `tool_use.id` 与配对的 `tool_result.tool_use_id` 统一映射为 Kiro 全模型路径均接受的交集格式：满足长度 `1–64` 且仅含 `[A-Za-z0-9_-]` 的 ID 原样保留；包含 `.`、`:`、`/`、空格、非 ASCII、空串或超过 64 字符的 ID 确定性映射为 `toolu_` 加 SHA-256 前 58 位十六进制字符（总长 64），避免上游返回 `TOOL_SCHEMA_INVALID` 或 `Invalid tool use format`。
+- 同一原始 ID 在历史 `tool_use`、配对 `tool_result`、图片 `origin` 标记及 `/v1/responses` 远程压缩回退元数据中得到一致结果；触发映射时仅记录原长度、映射后 ID 与原因分类（`empty` / `too_long` / `invalid_characters`）的 `INFO` 日志，不记录客户端原始 ID。Kiro 新生成的工具调用 ID 不受影响。
+- 在 `Generate` 路径下逐轮过滤历史 `user` 消息中的 `tool_result`，每条消息仅保留能匹配紧邻前一条 `assistant` 工具调用的首个结果，孤立或重复结果记录 `WARN` 后剔除，避免上游返回 `TOOL_USE_RESULT_MISMATCH`；远程压缩路径维持原有严格序列校验。
+
+### 🙏 本版 PR 贡献者
+
+| 贡献者 | 已合并 PR |
+| --- | --- |
+| [@hyzhengdl](https://github.com/hyzhengdl) | [#185](https://github.com/ZyphrZero/kiro.rs/pull/185)、[#186](https://github.com/ZyphrZero/kiro.rs/pull/186) |
+
+### 📦 升级说明
+
+- `Cargo.toml`、`Cargo.lock` 与 `admin-ui/package.json` 版本统一为 `0.9.11`，无新增外部依赖。
+- 无配置项或数据库结构变更，现有 `config.json`、`credentials.json`、`traces.db`、`costs.db`、`balance_cache.json` 与 `client_api_keys.json` 无需手动迁移。
+- Docker 部署拉取 `0.9.11` 或 `latest` 后重建容器；仅重启旧容器不会更新二进制。不改写已发布的 `v0.9.10` 标签或产物。
+
+完整变更：[v0.9.10...v0.9.11](https://github.com/ZyphrZero/kiro.rs/compare/v0.9.10...v0.9.11)。
+
+## [0.9.10] - 2026-11-30
+
+主题：**预付账号成本账本、内容过滤拒答自动回退、请求日志三段式思考一致性追踪、账号级 429 冷却次数阈值、首字延迟与 OpenAI 流式原生推理优化、本周期耗尽账号计入池告警，以及管理接口域名与 Kiro 版本兼容修复**。本版汇总 `v0.9.9` 之后合并的 9 个 PR（#171、#172、#173、#174、#175、#176、#177、#181、#184）与 2 笔直接修复提交（`2ba7743`、`33e01a9`）。新增功能开关默认保持兼容，数据库与缓存文件自动兼容旧结构。
+
+### 💰 预付账号成本账本与报表
+
+> 来源：[PR #181](https://github.com/ZyphrZero/kiro.rs/pull/181)，提交人：[@cyx0215](https://github.com/cyx0215)，感谢贡献。
+
+- 新增可选预付成本账本（配置 `costTrackingEnabled: true` 开启，默认关闭），支持按单凭据与整个账号池查看期间采购支出、实际使用成本、已确认到期损失、期末可用余额、待生效余额及待确认损失；凭据导入不强制填写成本，期初余额不重复计入现金支出。
+- 每次出站尝试按实际调用凭据记录上游计量原文，覆盖重试、流式 / 非流式、联网搜索链路及管理端模型测试；使用 `rust_decimal` 精确分摊采购金额并在批次耗尽时合拢尾差，缺失、部分、无独立计量和待定价用量单独标识。支持导出 JSON 报表快照。
+- 使用独立 SQLite `costs.db`（WAL、`FULL` 同步、有界队列与每日分摊检查点），支持补建缺失调用与幂等重放迟到计量；成本库不可读时允许已有编号凭据正常启动，同时暂停分配新凭据编号防止串账。`SIGTERM` / `Ctrl+C` 停止接单后有界等待在途请求与账本排空，`docker-compose.yml` 同步设置 `stop_grace_period: 60s`。
+
+### 🛡️ 内容过滤拒答自动回退与 `stop_details` 透传
+
+> 来源：[PR #174](https://github.com/ZyphrZero/kiro.rs/pull/174)，提交人：[@beiqi7](https://github.com/beiqi7)，感谢贡献。
+
+- 新增可配置的 `CONTENT_FILTERED` 拒答自动回退与会话级粘性（`refusalFallback`，默认关闭）：支持配置模型映射（预置 `claude-opus-5.5 -> claude-opus-4.8`，兼容别名与 `-thinking` 后缀）及 `sessionTtlSecs`（默认 `900` 秒），提供 `GET/PUT /api/admin/config/refusal-fallback` 热更新接口与控制台配置卡片。
+- 严格限定回退安全与流式边界：仅当上游返回空分类（裸拒答）或 `CYBER` 且尚未向客户端吐出任何可见 `text` 或 `tool_use` 时最多回退 1 次；显式 `BIO` / `CBRN` 等高危分类与已输出正文的响应绝不回退。若主模型已输出思考块后拒答，流式层自动闭合当前思考块并衔接回退模型输出，覆盖 `/v1/messages`、`/cc/v1/messages`、`websearch_loop` 及 OpenAI Chat / Responses 入口。
+- 未触发回退或回退后仍拒答时，按 Anthropic Messages API 规范透传 `stop_details`（`type: "refusal"` 及可选 `category`、`explanation`），不暴露上游私有字段。`traces.db` 自动补齐 `fallback_model` 与 `refusal_detail` 字段。
+
+### 🔍 请求日志三段式思考核对与账号级 429 冷却阈值
+
+> 来源：[PR #175](https://github.com/ZyphrZero/kiro.rs/pull/175)（[@beiqi7](https://github.com/beiqi7)）、[PR #184](https://github.com/ZyphrZero/kiro.rs/pull/184)（[@heshangcode](https://github.com/heshangcode)），以及加固提交 [`2ba7743`](https://github.com/ZyphrZero/kiro.rs/commit/2ba7743)（[@ZyphrZero](https://github.com/ZyphrZero)），感谢贡献。
+
+- 请求日志新增三段式思考追踪与 `stop_reason` 记录（#175）：持久化客户端传入配置（`client_effort`）、实际下发参数（`upstream_effort`）、上游返回思考形态与字数（`returned_thinking_mode` / `returned_thinking_chars`）及一致性结论（`thinking_match`: `match` / `downgraded` / `mismatch`）。日志页支持「思考异常」「仅拒答」快捷筛选及详情核对面板。
+- 账号级 429 冷却次数阈值可配置（#184）：新增 `accountThrottleMinHits`（默认 `1`，保持原有单次即冷却行为）、`accountThrottleRetryDelayMs`（默认 `800` 毫秒）和 `accountThrottleHitWindowSecs`（默认 `60` 秒），通过 `/api/admin/config/account-throttle` 与调度设置页暴露。当 `minHits > 1` 时，窗口内前 `N - 1` 次账号级 429 在当前凭据退避重试，第 `N` 次才触发冷却与切号；成功调用、窗口过期、手动解除或实际进入冷却均清零计数。
+- 同步修复 MCP 链路在未达 `minHits` 阈值耗尽重试次数时的 429 错误类型归类（`2ba7743`），确保客户端收到正确的 429 限流响应而非内部错误。
+
+### ⚡ 首字延迟（TTFT）优化与 OpenAI 流式原生推理透传
+
+> 来源：[PR #176](https://github.com/ZyphrZero/kiro.rs/pull/176)、[PR #177](https://github.com/ZyphrZero/kiro.rs/pull/177)（[@beiqi7](https://github.com/beiqi7)），以及加固提交 [`2ba7743`](https://github.com/ZyphrZero/kiro.rs/commit/2ba7743)（[@ZyphrZero](https://github.com/ZyphrZero)），感谢贡献。
+
+- 首字延迟热路径优化（#176）：上游客户端启用 HTTP/2 连接池空闲保活与 `TCP_NODELAY`；使用 `serde_json` `raw_value` 实现零重复解析的 `profileArn` 注入与轻量路由扫描；新增借用版 `count_all_tokens_ref()` 避免估算输入 Token 时深拷贝消息与工具列表；流内已收到原生 `reasoningContentEvent` 后跳过正文 `<thinking>` 标签前瞻缓冲。
+- OpenAI `/v1/chat/completions` 流式实时推理与心跳（#177、`2ba7743`）：默认流式实时透传上游原生 `reasoningContentEvent` 为 `delta.reasoning_content` 并转发 SSE ping 注释保活；当客户端显式传入 `reasoning_effort: "none"` 时严格抑制 `reasoning_content` 透出，保持协议语义一致。
+
+### 🔔 本周期耗尽账号继续计入池告警
+
+> 来源：直接提交 [`33e01a9`](https://github.com/ZyphrZero/kiro.rs/commit/33e01a9)（[@ZyphrZero](https://github.com/ZyphrZero)），修复 [Issue #183](https://github.com/ZyphrZero/kiro.rs/issues/183)（感谢 [@d0zingcat](https://github.com/d0zingcat) 反馈）。
+
+- 因 `QuotaExceeded`（运行时 402 自动禁用或管理端「一键超额」）暂停调度的凭据，在本计费周期重置前继续将其已确认的已用额度和总额度计入池告警、阈值人数及单账号去重判断，修复优先级串联耗尽或全池耗尽时池使用率回落、告警延迟甚至漏报的问题；手动禁用、封禁及 Token 失效等其它禁用原因维持原有排除规则。
+- 凭据持久化记录 `quotaExceededAt` 时间戳；后台刷新在凭据进入 `QuotaExceeded` 后仅执行一次禁用后补采并封存快照，本周期内（`valid_until` 与 `nextResetAt` 到期前）零上游请求复用该快照。禁用前旧缓存不充当耗尽后数据，补采完成前按池数据不完整暂停整体阈值判断；复查时若发现 `invalid_grant` 则自动收敛为 `InvalidRefreshToken`。
+- 跨过耗尽周期的 `nextResetAt` 后：开启 `quotaResetRecoveryEnabled` 且恢复可用额度时自动回到启用池按新周期计算；未开启自动恢复（默认关闭）时自动退出新周期池统计且停止轮询，避免不可用额度稀释新周期分母或因过期阻塞整池判断。飞书通知与设置面板同步区分「启用账号」与「本周期耗尽」计数。
+
+### 🔧 Kiro 管理域路由、模型版本兼容与发布互斥
+
+> 来源：[PR #171](https://github.com/ZyphrZero/kiro.rs/pull/171)、[PR #172](https://github.com/ZyphrZero/kiro.rs/pull/172)（[@ZyphrZero](https://github.com/ZyphrZero)）与 [PR #173](https://github.com/ZyphrZero/kiro.rs/pull/173)（[@beiqi7](https://github.com/beiqi7)），关联 [Issue #169](https://github.com/ZyphrZero/kiro.rs/issues/169)。
+
+- 管理接口遵循运行时 `apiDomain`（#171 / #169）：用量、模型列表、Profile 和用户偏好四个管理接口在 `amazonaws` 域使用 `q` 端点、在 `kiro` 域使用 `management` 端点，保留域内区域回退，不自动跨域回退；域切换及配置回滚时清空模型缓存并递增 epoch 防止在途旧请求回填，同时兼容管理响应中的显式 `null` 集合。真实上游多账号 / 多区域组合尚未逐一联调，且本项不宣称解决 #170。
+- 修复 `ListAvailableModels` 返回 `403 FEATURE_NOT_SUPPORTED`（#173）：模型列表查询改用 `kiro_version::effective()` 实时有效 Kiro IDE 版本，识别版本淘汰错误时不再盲目跨区回退掩盖真实报错；`getUsageLimits` 保留兼容版本号首选，遇到版本淘汰时自动切换新版重试一次。
+- Docker 构建工作流与 Release 共用仓库级 `release-${{ github.repository }}` 并发互斥锁（#172），防止手动镜像发布与版本发布同时改写 `latest` 标签。
+
+### 🙏 本版 PR 贡献者
+
+| 贡献者 | 已合并 PR |
+| --- | --- |
+| [@beiqi7](https://github.com/beiqi7) | [#173](https://github.com/ZyphrZero/kiro.rs/pull/173)、[#174](https://github.com/ZyphrZero/kiro.rs/pull/174)、[#175](https://github.com/ZyphrZero/kiro.rs/pull/175)、[#176](https://github.com/ZyphrZero/kiro.rs/pull/176)、[#177](https://github.com/ZyphrZero/kiro.rs/pull/177) |
+| [@cyx0215](https://github.com/cyx0215) | [#181](https://github.com/ZyphrZero/kiro.rs/pull/181) |
+| [@heshangcode](https://github.com/heshangcode) | [#184](https://github.com/ZyphrZero/kiro.rs/pull/184) |
+| [@ZyphrZero](https://github.com/ZyphrZero) | [#171](https://github.com/ZyphrZero/kiro.rs/pull/171)、[#172](https://github.com/ZyphrZero/kiro.rs/pull/172) |
+
+### 📦 升级说明
+
+- `Cargo.toml`、`Cargo.lock` 与 `admin-ui/package.json` 版本统一为 `0.9.10`；新增 Rust 依赖 `rust_decimal`（`1.43.0`）并启用 `serde_json` 的 `raw_value` 特性。
+- `traces.db` 启动时自动幂等补齐思考核对与拒答回退字段；`costTrackingEnabled`、`refusalFallback` 默认关闭，`accountThrottleMinHits` 默认为 `1`，现有 `config.json`、`credentials.json`、`balance_cache.json` 与 `client_api_keys.json` 无需手动迁移。
+- 启用 `costTrackingEnabled: true` 的 Docker 部署建议同步参考最新 `docker-compose.yml` 配置 `stop_grace_period: 60s`，为停机排空预留时间。
+- Docker 部署拉取 `0.9.10` 或 `latest` 后重建容器；仅重启旧容器不会更新二进制。不改写已发布的 `v0.9.9` 标签或产物。
+
+完整变更：[v0.9.9...v0.9.10](https://github.com/ZyphrZero/kiro.rs/compare/v0.9.9...v0.9.10)。
 
 ## [0.9.9] - 2026-11-13
 

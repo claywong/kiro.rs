@@ -64,7 +64,9 @@ impl KiroProvider {
         token: &str,
         kiro_body: &str,
         credential_id: u64,
-    ) -> Option<reqwest::Response> {
+        sink: Option<&dyn crate::admin::trace_db::TraceSink>,
+    ) -> Option<(reqwest::Response, Option<crate::admin::costs::CallMeter>)> {
+        let (model, _) = Self::extract_routing_hints(kiro_body);
         for attempt in 0..2 {
             let request = match self.create_response_request(client, credentials, token, kiro_body) {
                 Ok(request) => request,
@@ -73,16 +75,25 @@ impl KiroProvider {
                     return None;
                 }
             };
+            let cost_meter = self
+                .start_api_cost(credential_id, model.as_deref(), CREATE_RESPONSE_ENDPOINT, attempt, sink)
+                .await;
             let response = match client.execute(request).await {
                 Ok(response) => response,
                 Err(error) => {
+                    if let Some(meter) = cost_meter {
+                        meter.finish("network_error").await;
+                    }
                     tracing::warn!("凭据 #{} CreateResponse 请求发送失败: {}", credential_id, error);
                     return None;
                 }
             };
             let status = response.status();
             if status.is_success() {
-                return Some(create_response::transcode_response(response));
+                return Some((create_response::transcode_response(response), cost_meter));
+            }
+            if let Some(meter) = cost_meter {
+                meter.finish("http_error").await;
             }
             tracing::warn!("凭据 #{} CreateResponse 返回 {}", credential_id, status);
             if status.as_u16() == 429 && attempt == 0 {

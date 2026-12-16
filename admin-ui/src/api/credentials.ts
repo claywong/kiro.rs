@@ -46,12 +46,14 @@ import type {
   GitHubRateLimitInfo,
   UpdateAdminKeyRequest,
   CredentialMetadataSchemaConfig,
+  RefusalFallbackConfig,
+  RefusalFallbackConfigPatch,
 } from '@/types/api'
 // 本地新增类型单独成行，不并入上游的 import 块，避免上游改动时反复冲突。
 import type { RecentSpendResponse } from '@/types/api'
 
 // 创建 axios 实例
-const api = axios.create({
+export const api = axios.create({
   baseURL: '/api/admin',
   timeout: 15000,
   headers: {
@@ -581,6 +583,12 @@ export async function setApiDomain(domain: ApiDomain): Promise<{ domain: ApiDoma
 export interface AccountThrottleConfig {
   failover: boolean
   cooldownSecs: number
+  /** 窗口内累计多少次账号级 429 才冷却；1 表示首次命中即冷却 */
+  minHits: number
+  /** 未达阈值时重试前的退避毫秒数 */
+  retryDelayMs: number
+  /** 账号级 429 命中计数的滑动窗口（秒） */
+  hitWindowSecs: number
 }
 
 // 获取账号级 429 限流故障转移配置
@@ -752,6 +760,20 @@ export async function setQuotaResetRecoveryConfig(
   patch: Partial<QuotaResetRecoveryConfig>,
 ): Promise<QuotaResetRecoveryConfig> {
   const { data } = await api.put<QuotaResetRecoveryConfig>('/config/quota-reset-recovery', patch)
+  return data
+}
+
+// 获取内容过滤拒答自动回退配置
+export async function getRefusalFallbackConfig(): Promise<RefusalFallbackConfig> {
+  const { data } = await api.get<RefusalFallbackConfig>('/config/refusal-fallback')
+  return data
+}
+
+// 更新内容过滤拒答自动回退配置
+export async function setRefusalFallbackConfig(
+  patch: RefusalFallbackConfigPatch,
+): Promise<RefusalFallbackConfig> {
+  const { data } = await api.put<RefusalFallbackConfig>('/config/refusal-fallback', patch)
   return data
 }
 

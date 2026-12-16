@@ -168,6 +168,10 @@ export interface CredentialStatusItem {
   balanceUpdatedAt?: number
   /** 凭据添加（创建）时间（RFC3339 格式）；旧凭据缺失时为 undefined */
   createdAt?: string
+  /** SSO / Auth Region，重新登录时回填 AWS Region */
+  region?: string | null
+  /** SSO Start URL，重新登录时回填 */
+  startUrl?: string | null
 }
 
 // 余额响应
@@ -201,6 +205,12 @@ export interface AvailableModelItem {
   description?: string
   maxInputTokens?: number
   maxOutputTokens?: number
+  /** 计费倍率（上游 rateMultiplier） */
+  rateMultiplier?: number
+  /** 计费单位（上游 rateUnit，如 "Credit"） */
+  rateUnit?: string
+  /** 上游声明可用的 effort 档位 */
+  supportedEfforts?: string[]
 }
 
 // 真实模型请求测试结果
@@ -523,8 +533,9 @@ export type PollIdcLoginResponse =
   | { status: 'pending' }
   | { status: 'success'; credentialId: number }
   | { status: 'expired' }
+  | { status: 'redirect'; authorizeUrl: string }
 
-// Social 登录（Portal PKCE OAuth）
+// Social / Organization Portal 登录（PKCE OAuth）
 export interface StartSocialLoginRequest {
   priority?: number
   email?: string
@@ -532,10 +543,11 @@ export interface StartSocialLoginRequest {
   authEndpoint?: string
 }
 
-/** 远程访问时手动完成 Social 登录：从浏览器地址栏粘贴的回调 URL 中提取参数 */
+/** 远程访问时手动完成 Social / Organization 登录：直接提交回调 URL（兼容旧 code/state 字段） */
 export interface CompleteSocialLoginRequest {
-  code: string
-  state: string
+  callbackUrl?: string
+  code?: string
+  state?: string
   loginOption?: string
   path?: string
 }
@@ -791,11 +803,29 @@ export interface TraceRecord {
   usageSource?: UsageSource | null
   /** 客户端 IP（X-Forwarded-For / X-Real-IP 优先，回落到 TCP 对端）；老记录为 null */
   clientIp?: string | null
+  /** 客户端请求的思考配置（规范化前），如 adaptive:xhigh / enabled:20000 / effort:high / disabled / none */
+  clientEffort?: string | null
+  /** 实际下发给上游的思考控制，如 output_config:high / reasoning:xhigh / prompt:adaptive:high / none */
+  upstreamEffort?: string | null
+  /** 上游实际返回的思考形式：native / redacted / tag / suppressed / none */
+  returnedThinkingMode?: ReturnedThinkingMode | null
+  /** 上游实际返回的思考字符数（Unicode 字符数） */
+  returnedThinkingChars?: number | null
+  /** 思考强度三段式一致性判定：match / downgraded / mismatch */
+  thinkingMatch?: ThinkingMatch | null
+  /** 最终终止原因（end_turn / tool_use / refusal / max_tokens 等） */
+  stopReason?: string | null
+  /** 触发拒答自动回退或会话粘性回退时实际执行的上游模型 */
+  fallbackModel?: string | null
+  /** 上游内容过滤拒答说明或粘性回退标记（如 CYBER: ... / sticky_session_fallback） */
+  refusalDetail?: string | null
   attempts: TraceAttempt[]
 }
 
 export type StickyOutcome = 'hit' | 'miss_first' | 'miss_unavailable' | 'off'
 export type UsageSource = 'provider' | 'simulated' | 'none'
+export type ThinkingMatch = 'match' | 'downgraded' | 'mismatch'
+export type ReturnedThinkingMode = 'native' | 'redacted' | 'tag' | 'suppressed' | 'none'
 
 /** 链路查询参数 */
 export interface TraceQuery {
@@ -814,6 +844,10 @@ export interface TraceQuery {
   sessionId?: string
   /** 仅返回换号请求（previousCredentialId 非空且 != finalCredentialId） */
   onlySwitched?: boolean
+  /** 仅返回思考强度不一致 / 降级改写 / 思考被吞的请求 */
+  onlyThinkingMismatch?: boolean
+  /** 仅返回上游内容过滤拒答（stop_reason = refusal）的请求 */
+  onlyRefusal?: boolean
   /** 客户端 IP 精确匹配 */
   clientIp?: string
   /** 时间窗口起点（Unix 秒，含）。与后端 traces.ts_epoch 同单位 */
@@ -1328,3 +1362,18 @@ export interface RecentSpendResponse {
   windowSecs: number
   spend: Record<string, number>
 }
+
+// ============ 内容过滤拒答自动回退 ============
+
+export interface RefusalFallbackConfig {
+  enabled: boolean
+  models: Record<string, string>
+  sessionTtlSecs: number
+  fallbackTriggered: number
+  stickyHits: number
+  activeSessions: number
+}
+
+export type RefusalFallbackConfigPatch = Partial<
+  Pick<RefusalFallbackConfig, 'enabled' | 'models' | 'sessionTtlSecs'>
+>

@@ -47,6 +47,9 @@ proxy_pool.json
 # 配置/凭据的自动备份（.bak、.bak-<时间戳>）
 *.bak
 *.bak-*
+/costs.db
+/costs.db-shm
+/costs.db-wal
 /quota_alerts.db
 /quota_alerts.db-shm
 /quota_alerts.db-wal

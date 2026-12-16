@@ -17,7 +17,7 @@ axum = "0.8"
 tokio = { version = "1.0", features = ["full"] }
 reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "socks", "rustls-tls-webpki-roots", "rustls-tls-native-roots", "http2", "system-proxy", "charset"] }
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["raw_value"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1.0"
@@ -54,6 +54,7 @@ aes = "0.8"        # kiro.red 响应解密（AES-128-CBC）
 cbc = "0.1"        # CBC 分组模式 + PKCS7 填充
 md-5 = "0.10"      # kiro.red 请求签名（双重 MD5）与解密密钥派生
 redis = { version = "0.27", default-features = false, features = ["tokio-comp", "connection-manager"] }
+rust_decimal = { version = "1.43.0", default-features = false, features = ["std"] }
 
 [profile.fast]
 inherits = "release"

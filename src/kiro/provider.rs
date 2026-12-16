@@ -128,6 +128,7 @@ impl ClientCache {
 pub struct KiroCallResult {
     pub response: reqwest::Response,
     pub credential_id: u64,
+    pub(crate) cost_meter: Option<crate::admin::costs::CallMeter>,
     /// 在途请求守卫，随响应流一起存活，流结束后自动递减并发计数
     pub _in_flight: Option<Arc<InFlightGuard>>,
 }
@@ -149,6 +150,7 @@ struct McpCallResult {
 /// 按凭据 `endpoint` 字段选择 [`KiroEndpoint`] 实现
 pub struct KiroProvider {
     token_manager: Arc<MultiTokenManager>,
+    cost_store: Option<crate::admin::costs::CostStore>,
     /// Client 缓存：key = effective proxy config, value = reqwest::Client
     /// 不同代理配置的凭据使用不同的 Client，共享相同代理的凭据复用 Client。
     /// 带容量上限淘汰（全局代理 client 常驻），避免代理数量增长导致内存无界增长。
@@ -171,6 +173,14 @@ pub struct KiroProvider {
 }
 
 impl KiroProvider {
+    pub fn set_cost_store(&mut self, store: crate::admin::costs::CostStore) {
+        self.cost_store = Some(store);
+    }
+
+    pub fn cost_store(&self) -> Option<&crate::admin::costs::CostStore> {
+        self.cost_store.as_ref()
+    }
+
     /// 返回共享凭据管理器，供模型发现等只读控制面逻辑复用。
     pub fn token_manager(&self) -> &Arc<MultiTokenManager> {
         &self.token_manager
@@ -208,6 +218,7 @@ impl KiroProvider {
 
         Self {
             token_manager,
+            cost_store: None,
             client_cache: Mutex::new(client_cache),
             tls_backend,
             endpoints,
@@ -433,6 +444,7 @@ impl KiroProvider {
         Ok(KiroCallResult {
             response: result.response,
             credential_id: result.credential_id,
+            cost_meter: None,
             _in_flight: result.in_flight,
         })
     }
@@ -644,7 +656,17 @@ impl KiroProvider {
                 .header("content-type", endpoint.content_type());
             let request = endpoint.decorate_mcp(base, &rctx);
 
-            let response = match request.send().await {
+            let cost_meter = if let Some(store) = &self.cost_store {
+                Some(store.start_call(ctx.id, "web_search", endpoint_name, attempt,
+                    "mcp", sink.and_then(TraceSink::request_id)).await)
+            } else {
+                None
+            };
+            let response = request.send().await;
+            if let Some(meter) = cost_meter {
+                meter.finish("metering_unavailable").await;
+            }
+            let response = match response {
                 Ok(resp) => resp,
                 Err(e) => {
                     tracing::warn!(
@@ -815,14 +837,56 @@ impl KiroProvider {
                 && self.token_manager.get_account_throttle_failover()
                 && endpoint.is_account_rate_limited(&body)
             {
+                let min_hits = self.token_manager.get_account_throttle_min_hits();
+                let hit_window = std::time::Duration::from_secs(
+                    self.token_manager
+                        .get_account_throttle_hit_window_secs()
+                        .max(1),
+                );
+                let (hits, should_cool) = self
+                    .token_manager
+                    .record_account_throttle_hit(ctx.id, hit_window, min_hits);
+                if !should_cool {
+                    let delay_ms = self.token_manager.get_account_throttle_retry_delay_ms();
+                    tracing::warn!(
+                        "MCP 请求失败（账号级限流，凭据 #{} 第 {}/{} 次命中，未达冷却阈值，退避 {}ms 后重试，尝试 {}/{}）: {}",
+                        ctx.id,
+                        hits,
+                        min_hits,
+                        delay_ms,
+                        attempt + 1,
+                        max_retries,
+                        body
+                    );
+                    Self::emit_attempt(
+                        sink,
+                        attempt,
+                        ctx.id,
+                        endpoint_name,
+                        Some(429),
+                        outcome::ACCOUNT_THROTTLED,
+                        Some(&body),
+                        attempt_start,
+                    );
+                    if delay_ms > 0 {
+                        tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                    }
+                    last_error = Some(
+                        rate_limit_error
+                            .unwrap_or_else(|| UpstreamRateLimitError::new(None))
+                            .into(),
+                    );
+                    continue;
+                }
                 let cooldown_secs = self
                     .token_manager
                     .get_account_throttle_cooldown_secs()
                     .max(1);
                 let cooldown = std::time::Duration::from_secs(cooldown_secs);
                 tracing::warn!(
-                    "MCP 请求失败（账号级限流，凭据 #{} 冷却 {}s 并切换，尝试 {}/{}）: {}",
+                    "MCP 请求失败（账号级限流，凭据 #{} 累计 {} 次命中，冷却 {}s 并切换，尝试 {}/{}）: {}",
                     ctx.id,
+                    hits,
                     cooldown_secs,
                     attempt + 1,
                     max_retries,
@@ -1140,6 +1204,9 @@ impl KiroProvider {
                     tracing::debug!("  header {}: {}", k, v.to_str().unwrap_or("<binary>"));
                 }
             }
+            let cost_meter = self
+                .start_api_cost(ctx.id, model.as_deref(), endpoint_name, attempt, sink)
+                .await;
             // 首字节守卫：只限「等响应头」这一段。超时按网络错误处理，走下面同一个
             // 重试分支（不禁用、不切换凭据），把一次 120s 的干等换成一次快速重试。
             // 短速刷开启首字超时后改用更短的专属时限（默认 10s），其余沿用通用守卫。
@@ -1170,6 +1237,9 @@ impl KiroProvider {
             let response = match send_result {
                 Ok(resp) => resp,
                 Err(e) => {
+                    if let Some(meter) = cost_meter {
+                        meter.finish("network_error").await;
+                    }
                     tracing::warn!(
                         "API 请求发送失败（尝试 {}/{}）: {}",
                         attempt + 1,
@@ -1245,10 +1315,14 @@ impl KiroProvider {
                 return Ok(KiroCallResult {
                     response,
                     credential_id: ctx.id,
+                    cost_meter,
                     _in_flight: ctx._in_flight.clone(),
                 });
             }
 
+            if let Some(meter) = cost_meter {
+                meter.finish("http_error").await;
+            }
             let retry_after = UpstreamRateLimitError::from_headers(response.headers());
             // 失败响应：读取 body 用于日志/错误信息
             let body = match response.text().await {
@@ -1275,13 +1349,14 @@ impl KiroProvider {
                     "凭据 #{} 触发 USER_REQUEST_RATE_EXCEEDED，回退到 CreateResponse",
                     ctx.id
                 );
-                if let Some(response) = self
+                if let Some((response, cost_meter)) = self
                     .send_create_response_fallback(
                         &client,
                         &ctx.credentials,
                         &ctx.token,
                         &effective_body,
                         ctx.id,
+                        sink,
                     )
                     .await
                 {
@@ -1294,6 +1369,7 @@ impl KiroProvider {
                     return Ok(KiroCallResult {
                         response,
                         credential_id: ctx.id,
+                        cost_meter,
                         _in_flight: ctx._in_flight.clone(),
                     });
                 }
@@ -1606,14 +1682,58 @@ impl KiroProvider {
                     self.token_manager.get_model_api_429_retry_enabled(),
                 ) {
                     ModelApi429Action::Failover => {
+                        let min_hits = self.token_manager.get_account_throttle_min_hits();
+                        let hit_window = std::time::Duration::from_secs(
+                            self.token_manager
+                                .get_account_throttle_hit_window_secs()
+                                .max(1),
+                        );
+                        let (hits, should_cool) = self
+                            .token_manager
+                            .record_account_throttle_hit(ctx.id, hit_window, min_hits);
+                        if !should_cool {
+                            let delay_ms =
+                                self.token_manager.get_account_throttle_retry_delay_ms();
+                            tracing::warn!(
+                                "API 请求失败（账号级限流，凭据 #{} 第 {}/{} 次命中，未达冷却阈值，退避 {}ms 后重试，尝试 {}/{}）: {}",
+                                ctx.id,
+                                hits,
+                                min_hits,
+                                delay_ms,
+                                attempt + 1,
+                                max_retries,
+                                body
+                            );
+                            Self::emit_attempt(
+                                sink,
+                                attempt,
+                                ctx.id,
+                                endpoint_name,
+                                Some(429),
+                                outcome::ACCOUNT_THROTTLED,
+                                Some(&body),
+                                attempt_start,
+                            );
+                            if delay_ms > 0 {
+                                tokio::time::sleep(std::time::Duration::from_millis(delay_ms))
+                                    .await;
+                            }
+                            last_error = Some(
+                                rate_limit_error
+                                    .unwrap_or_else(|| UpstreamRateLimitError::new(None))
+                                    .into(),
+                            );
+                            continue;
+                        }
                         let cooldown_secs = self
                             .token_manager
                             .get_account_throttle_cooldown_secs()
                             .max(1);
                         let cooldown = std::time::Duration::from_secs(cooldown_secs);
                         tracing::warn!(
-                            "API 请求失败（账号级限流，凭据 #{} 冷却 {}s 并切换，尝试 {}/{}）: {}",
+                            "API 请求失败（账号级限流，凭据 #{} 累计 {} 次命中，冷却 {}s 并切换，尝试 {}/{}）: {}",
                             ctx.id,
+                            hits,
                             cooldown_secs,
                             attempt + 1,
                             max_retries,
@@ -1817,30 +1937,68 @@ impl KiroProvider {
         });
     }
 
+    pub(super) async fn start_api_cost(
+        &self,
+        credential_id: u64,
+        model: Option<&str>,
+        endpoint: &'static str,
+        attempt: usize,
+        sink: Option<&dyn TraceSink>,
+    ) -> Option<crate::admin::costs::CallMeter> {
+        let store = self.cost_store()?;
+        let kind = if sink.is_some() { "api" } else { "admin_test" };
+        Some(store.start_call(
+            credential_id,
+            model.unwrap_or_default(),
+            endpoint,
+            attempt,
+            kind,
+            sink.and_then(TraceSink::request_id),
+        ).await)
+    }
+
     /// 一次解析同时取出调度需要的两个提示：
     /// - 模型 id（`conversationState.currentMessage.userInputMessage.modelId`），用于按模型过滤凭据
     /// - 会话 id（`conversationState.conversationId`），用于会话粘性路由
-    fn extract_routing_hints(request_body: &str) -> (Option<String>, Option<String>) {
-        use serde_json::Value;
+    pub(super) fn extract_routing_hints(request_body: &str) -> (Option<String>, Option<String>) {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct RoutingUserInput {
+            model_id: Option<String>,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct RoutingCurrentMessage {
+            user_input_message: Option<RoutingUserInput>,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct RoutingState {
+            conversation_id: Option<String>,
+            current_message: Option<RoutingCurrentMessage>,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct RoutingEnvelope {
+            conversation_state: Option<RoutingState>,
+        }
 
-        let Ok(json) = serde_json::from_str::<Value>(request_body) else {
+        let Ok(env) = serde_json::from_str::<RoutingEnvelope>(request_body) else {
             return (None, None);
         };
-        let Some(state) = json.get("conversationState") else {
+        let Some(state) = env.conversation_state else {
             return (None, None);
         };
         let model = state
-            .get("currentMessage")
-            .and_then(|m| m.get("userInputMessage"))
-            .and_then(|m| m.get("modelId"))
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
+            .current_message
+            .and_then(|m| m.user_input_message)
+            .and_then(|u| u.model_id);
         let session = state
-            .get("conversationId")
-            .and_then(|v| v.as_str())
+            .conversation_id
+            .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
+            .map(str::to_string);
         (model, session)
     }
 

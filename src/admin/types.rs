@@ -252,6 +252,12 @@ pub struct CredentialStatusItem {
     /// 凭据添加（创建）时间（RFC3339 格式）；旧凭据缺失时为 None
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<String>,
+    /// SSO / Auth Region。重新登录时回填 AWS Region。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    /// SSO Start URL。重新登录时回填。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_url: Option<String>,
 }
 
 /// 单个凭据 metadata 字段的可展示信息。
@@ -614,6 +620,15 @@ pub struct AvailableModelItem {
     /// 最大输出 Token 数
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<i64>,
+    /// 计费倍率（上游 `rateMultiplier`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rate_multiplier: Option<f64>,
+    /// 计费单位（上游 `rateUnit`，如 "Credit"）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rate_unit: Option<String>,
+    /// 上游声明可用的 effort 档位；未声明时省略
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub supported_efforts: Vec<String>,
 }
 
 /// 真实模型请求测试参数。
@@ -746,6 +761,12 @@ pub struct AccountThrottleConfigResponse {
     pub failover: bool,
     /// 冷却时长（秒）
     pub cooldown_secs: u64,
+    /// 窗口内累计多少次账号级 429 才冷却
+    pub min_hits: u32,
+    /// 未达阈值时重试前的退避毫秒数
+    pub retry_delay_ms: u64,
+    /// 账号级 429 命中计数的滑动窗口（秒）
+    pub hit_window_secs: u64,
 }
 
 /// 更新账号级 429 限流故障转移配置
@@ -758,6 +779,15 @@ pub struct SetAccountThrottleConfigRequest {
     /// 冷却时长（秒）；缺省表示不修改，1..=86400
     #[serde(default)]
     pub cooldown_secs: Option<u64>,
+    /// 窗口内累计多少次 429 才冷却；缺省表示不修改，1..=100
+    #[serde(default)]
+    pub min_hits: Option<u32>,
+    /// 未达阈值时重试前的退避毫秒数；缺省表示不修改，0..=60000
+    #[serde(default)]
+    pub retry_delay_ms: Option<u64>,
+    /// 429 命中计数窗口（秒）；缺省表示不修改，1..=3600
+    #[serde(default)]
+    pub hit_window_secs: Option<u64>,
 }
 
 /// 用户级 429「原号重试」配置响应
@@ -1528,7 +1558,7 @@ pub struct StartIdcLoginResponse {
     pub poll_interval: i64,
 }
 
-/// 轮询 IdC 登录状态响应
+/// 轮询 IdC / Portal 登录状态响应
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase", tag = "status")]
 pub enum PollIdcLoginResponse {
@@ -1538,6 +1568,12 @@ pub enum PollIdcLoginResponse {
     Success { credential_id: u64 },
     #[serde(rename = "expired")]
     Expired,
+    /// 远程手动完成场景：Organization 第一段回调解析完成后，需要用户继续打开 IdP 授权页
+    #[serde(rename = "redirect")]
+    Redirect {
+        #[serde(rename = "authorizeUrl")]
+        authorize_url: String,
+    },
 }
 
 // ============ Social 登录（Portal PKCE OAuth） ============
@@ -1572,15 +1608,20 @@ pub struct StartSocialLoginResponse {
     pub expires_at: String,
 }
 
-/// 手动完成 Social 登录请求（远程访问场景：从浏览器地址栏复制回调 URL）
+/// 手动完成 Social / Organization 登录请求（远程访问场景：从浏览器地址栏复制回调 URL）
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompleteSocialLoginRequest {
-    /// OAuth 授权码（从回调 URL 的 code 参数提取）
+    /// 原始回调 URL（推荐，同时支持 Social 与 Organization 两段式回调）
+    #[serde(default)]
+    pub callback_url: Option<String>,
+    /// OAuth 授权码（旧客户端兼容字段，从回调 URL 的 code 参数提取）
+    #[serde(default)]
     pub code: String,
-    /// OAuth state（从回调 URL 的 state 参数提取，用于 CSRF 校验）
+    /// OAuth state（旧客户端兼容字段，从回调 URL 的 state 参数提取，用于 CSRF 校验）
+    #[serde(default)]
     pub state: String,
-    /// 登录选项（从回调 URL 的 login_option 参数提取，可为空）
+    /// 登录选项（旧客户端兼容字段，从回调 URL 的 login_option 参数提取，可为空）
     #[serde(default)]
     pub login_option: String,
     /// 回调 URL 的路径（如 /oauth/callback）
@@ -1954,6 +1995,36 @@ impl From<CustomHeaderItem> for crate::model::custom_headers::CustomHeaderRule {
 #[serde(rename_all = "camelCase")]
 pub struct SetCustomHeadersRequest {
     pub headers: Vec<CustomHeaderItem>,
+}
+
+/// 内容过滤拒答自动回退配置响应（含运行统计）
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusalFallbackConfigResponse {
+    /// 是否启用拒答自动回退
+    pub enabled: bool,
+    /// 源模型 → 回退目标模型映射
+    pub models: std::collections::HashMap<String, String>,
+    /// 同会话粘性回退时长（秒；0 表示关闭粘性仅单轮回退）
+    pub session_ttl_secs: u64,
+    /// 已触发拒答自动回退的总次数
+    pub fallback_triggered: u64,
+    /// 会话粘性命中、直接路由至回退模型的总次数
+    pub sticky_hits: u64,
+    /// 当前活跃的粘性回退会话数
+    pub active_sessions: usize,
+}
+
+/// 更新内容过滤拒答自动回退配置请求（部分更新）
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetRefusalFallbackConfigRequest {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub models: Option<std::collections::HashMap<String, String>>,
+    #[serde(default)]
+    pub session_ttl_secs: Option<u64>,
 }
 #[cfg(test)]
 mod query_tests {

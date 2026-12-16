@@ -26,6 +26,7 @@ mod service;
 pub mod types;
 mod binary_update;
 pub mod client_keys;
+pub mod costs;
 pub mod groups;
 pub mod api_pricing;
 pub mod usage_stats;

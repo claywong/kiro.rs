@@ -538,6 +538,16 @@ fn usage_api_user_agents(credentials: &KiroCredentials, config: &Config) -> (Str
     (user_agent, amz_user_agent)
 }
 
+/// 判断上游是否因 Kiro IDE 版本号过旧拒绝请求（403 `FEATURE_NOT_SUPPORTED`）。
+///
+/// 这类 403 与账号权限/区域无关，不应继续盲目回退到另一个区域端点（否则会被另一区域的
+/// `User is not authorized to make this call.` 覆盖，掩盖真实的版本过期原因）。
+fn is_unsupported_kiro_version(status: u16, body: &str) -> bool {
+    status == 403
+        && (body.contains("FEATURE_NOT_SUPPORTED")
+            || body.contains("This version of Kiro is no longer supported"))
+}
+
 /// 用量类 REST 接口的 `profileArn` 查询参数（含前导 `&`），不需要时为空串。
 ///
 /// 上游已把 profileArn 改为必填：不带会被拒（旧版 UA 回 403 "User is not authorized
@@ -622,6 +632,15 @@ pub(crate) async fn get_usage_limits(
             return Err(error.into());
         }
 
+        if is_unsupported_kiro_version(status.as_u16(), &body_text) {
+            bail!(
+                "当前 Kiro IDE 版本 ({}) 已不被上游支持: {} {}",
+                USAGE_API_KIRO_VERSION,
+                status,
+                body_text
+            );
+        }
+
         // 403 且仍有备用端点时，尝试下一个区域端点（Enterprise/IdC 跨区兼容）
         if status.as_u16() == 403 && idx + 1 < candidates.len() {
             tracing::debug!(
@@ -666,6 +685,7 @@ pub(crate) async fn get_available_models(
 
     // ListAvailableModels 仅在 us-east-1 / eu-central-1 提供服务，
     // 依据凭据 SSO 区域选择主端点，403 时回退到另一个端点。
+    // 上游已淘汰 0.9.2 等老版 Kiro IDE UA（403 FEATURE_NOT_SUPPORTED），此处使用实时版本。
     let sso_region = credentials.effective_auth_region(config);
     let candidates = rest_api_region_candidates(sso_region);
     let (user_agent, amz_user_agent) = usage_api_user_agents(credentials, config);
@@ -704,6 +724,15 @@ pub(crate) async fn get_available_models(
         let body_text = response.text().await.unwrap_or_default();
         if let Some(error) = rate_limit_error {
             return Err(error.into());
+        }
+
+        if is_unsupported_kiro_version(status.as_u16(), &body_text) {
+            bail!(
+                "当前 Kiro IDE 版本 ({}) 已不被上游支持，无法获取可用模型: {} {}",
+                USAGE_API_KIRO_VERSION,
+                status,
+                body_text
+            );
         }
 
         // 403 且仍有备用端点时，尝试下一个区域端点（Enterprise/IdC 跨区兼容）
@@ -965,6 +994,8 @@ struct CredentialEntry {
     disabled: bool,
     /// 禁用原因（用于区分手动禁用 vs 自动禁用，便于自愈）
     disabled_reason: Option<DisabledReason>,
+    /// 最近一次进入 QuotaExceeded 的时间（仅在 disabled && disabled_reason == QuotaExceeded 时有效）
+    quota_exceeded_at: Option<DateTime<Utc>>,
     /// API 调用成功次数
     success_count: u64,
     /// 本站累计消耗的 credit。
@@ -975,6 +1006,11 @@ struct CredentialEntry {
     /// `Some(t)` 且 `t > now()` 时视为不可用；`t <= now()` 时自动恢复。
     /// 不持久化，进程重启后清空。
     throttled_until: Option<Instant>,
+    /// 当前滑动窗口内累计的账号级 429 次数（未达 min_hits 时不冷却）。
+    /// 成功、窗口过期或实际冷却后清零；不持久化。
+    account_throttle_hits: u32,
+    /// 当前账号级 429 计数窗口的起点。
+    account_throttle_window_start: Option<Instant>,
     /// RPM 主动限流的滑动窗口：最近 60 秒内被选中发起请求的时间戳队列。
     /// 队列长度达到 `account_rpm_limit` 时该凭据本窗口内被排除出候选。
     /// 不持久化，进程重启后清空；限流关闭时始终为空。
@@ -1005,7 +1041,10 @@ impl CredentialEntry {
         self.refresh_failure_count = 0;
         self.disabled = false;
         self.disabled_reason = None;
+        self.quota_exceeded_at = None;
         self.throttled_until = None;
+        self.account_throttle_hits = 0;
+        self.account_throttle_window_start = None;
         self.rpm_window.clear();
         self.clear_self_heal_streak();
     }
@@ -1117,6 +1156,12 @@ impl CredentialEntry {
         credentials.disabled_reason = self
             .disabled_reason
             .map(|reason| reason.as_str().to_string());
+        credentials.quota_exceeded_at =
+            if self.disabled && self.disabled_reason == Some(DisabledReason::QuotaExceeded) {
+                self.quota_exceeded_at.map(|value| value.to_rfc3339())
+            } else {
+                None
+            };
         credentials.self_heal_consecutive_rounds = self.self_heal_consecutive_rounds;
         credentials.self_heal_total_count = self.self_heal_total_count;
         credentials.last_self_heal_at = self.last_self_heal_at.map(|value| value.to_rfc3339());
@@ -1226,6 +1271,9 @@ pub struct CredentialEntrySnapshot {
     /// 禁用原因
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disabled_reason: Option<String>,
+    /// 最近一次进入 QuotaExceeded 的时间（RFC3339）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quota_exceeded_at: Option<String>,
     /// 临时冷却剩余秒数（账号级 429 风控）；冷却中且 `> 0` 才返回
     #[serde(skip_serializing_if = "Option::is_none")]
     pub throttled_remaining_secs: Option<u64>,
@@ -1246,6 +1294,12 @@ pub struct CredentialEntrySnapshot {
     /// 凭据添加（创建）时间（RFC3339 格式）；旧凭据缺失时为 None
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<String>,
+    /// SSO / Auth Region（`auth_region` 优先，否则 `region`）。重新登录表单用来回填。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    /// SSO Start URL。重新登录表单用来回填。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_url: Option<String>,
 }
 
 /// 凭据管理器状态快照
@@ -1298,6 +1352,10 @@ pub struct MultiTokenManager {
     /// 下一个待分配凭据 ID。进程内单调递增，避免删除账号后新账号复用旧 ID，
     /// 从而继承旧账号按 credential_id 聚合的 trace/usage 历史。
     next_id: AtomicU64,
+    /// An unreadable cost ledger may hold IDs of deleted credentials.
+    credential_id_allocation_blocked: bool,
+    /// Preserve unnumbered records while allocation is quarantined.
+    unassigned_credentials: Vec<KiroCredentials>,
     /// Token 刷新锁，确保同一时间只有一个刷新操作
     refresh_lock: TokioMutex<()>,
     /// 凭据文件路径（用于回写）
@@ -1345,6 +1403,12 @@ pub struct MultiTokenManager {
     short_speed_first_token_timeout_secs: AtomicU64,
     /// 短速刷是否在全部端点间随机选择（运行时可修改）
     short_speed_random_endpoint: AtomicBool,
+    /// 窗口内累计多少次账号级 429 才冷却（运行时可修改）
+    account_throttle_min_hits: AtomicU32,
+    /// 未达阈值时重试前的退避毫秒数（运行时可修改）
+    account_throttle_retry_delay_ms: AtomicU64,
+    /// 账号级 429 命中计数的滑动窗口（秒，运行时可修改）
+    account_throttle_hit_window_secs: AtomicU64,
     /// 普通模型 API 429 自动重试开关（运行时可修改）
     model_api_429_retry_enabled: AtomicBool,
     /// 单账号 RPM 主动限流开关（运行时可修改）
@@ -1464,6 +1528,19 @@ pub struct IdcReloginCredentials {
     pub client_secret: String,
     pub region: String,
     pub start_url: String,
+    pub provider: String,
+}
+
+pub struct ExternalIdpReloginCredentials {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub expires_at: Option<String>,
+    pub client_id: String,
+    pub token_endpoint: String,
+    pub issuer_url: String,
+    pub scopes: Option<String>,
+    pub region: Option<String>,
+    pub email: Option<String>,
     pub provider: String,
 }
 
@@ -1700,14 +1777,34 @@ impl MultiTokenManager {
             .map(super::credential_dedup::reserved_id)
             .transpose()?
             .unwrap_or(0);
-        let mut next_id = max_existing_id.max(reserved_id)
+        let cost_reserved_id = credentials_path.as_deref().map(|path| {
+            let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+            crate::admin::costs::CostStore::reserved_credential_id(&dir.join("costs.db"))
+        }).transpose();
+        let credential_id_allocation_blocked = cost_reserved_id.is_err();
+        let cost_reserved_id = match cost_reserved_id {
+            Ok(id) => id.unwrap_or(0),
+            Err(error) => {
+                tracing::error!(%error, "成本库无法读取，继续服务已有编号凭据；修复成本库并重启前禁止分配新凭据编号");
+                0
+            }
+        };
+        let mut next_id = max_existing_id.max(reserved_id).max(cost_reserved_id)
             .checked_add(1).ok_or_else(|| anyhow::anyhow!("凭据 ID 已耗尽"))?;
         let mut has_new_ids = false;
         let mut has_new_machine_ids = false;
         let config_ref = &config;
 
+        let mut unassigned_credentials = Vec::new();
         let entries: Vec<CredentialEntry> = credentials
             .into_iter()
+            .filter(|credential| {
+                if credential_id_allocation_blocked && credential.id.is_none() {
+                    tracing::error!("成本库异常：暂不加载没有编号的凭据，避免复用历史编号");
+                    unassigned_credentials.push(credential.clone());
+                    false
+                } else { true }
+            })
             .map(|mut cred| {
                 cred.canonicalize_auth_method();
                 let id = cred.id.unwrap_or_else(|| {
@@ -1746,6 +1843,14 @@ impl MultiTokenManager {
                 } else {
                     None
                 };
+                let quota_exceeded_at = if disabled_reason == Some(DisabledReason::QuotaExceeded) {
+                    cred.quota_exceeded_at
+                        .as_deref()
+                        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+                        .map(|value| value.with_timezone(&Utc))
+                } else {
+                    None
+                };
                 let last_self_heal_at = cred
                     .last_self_heal_at
                     .as_deref()
@@ -1759,10 +1864,13 @@ impl MultiTokenManager {
                     refresh_failure_count: 0,
                     disabled: cred.disabled, // 从配置文件读取 disabled 状态
                     disabled_reason,
+                    quota_exceeded_at,
                     success_count: 0,
                     total_credits: 0.0,
                     last_used_at: None,
                     throttled_until: None,
+                    account_throttle_hits: 0,
+                    account_throttle_window_start: None,
                     rpm_window: VecDeque::new(),
                     self_heal_consecutive_rounds: cred.self_heal_consecutive_rounds,
                     self_heal_total_count: cred.self_heal_total_count,
@@ -1792,6 +1900,7 @@ impl MultiTokenManager {
                 );
                 entry.disabled = true;
                 entry.disabled_reason = Some(DisabledReason::InvalidConfig);
+                entry.quota_exceeded_at = None;
             }
         }
 
@@ -1831,6 +1940,9 @@ impl MultiTokenManager {
         let ss_ttft_enabled = config.short_speed_first_token_timeout_enabled;
         let ss_ttft_secs = config.short_speed_first_token_timeout_secs;
         let ss_random_endpoint = config.short_speed_random_endpoint;
+        let throttle_min_hits = config.account_throttle_min_hits;
+        let throttle_retry_delay_ms = config.account_throttle_retry_delay_ms;
+        let throttle_hit_window_secs = config.account_throttle_hit_window_secs;
         let model_api_429_retry_enabled = config.model_api_429_retry_enabled;
         let rpm_limit_enabled = config.account_rpm_limit_enabled;
         let rpm_limit = config.account_rpm_limit;
@@ -1855,6 +1967,8 @@ impl MultiTokenManager {
             entries: Mutex::new(entries),
             current_id: Mutex::new(initial_id),
             next_id: AtomicU64::new(next_id),
+            credential_id_allocation_blocked,
+            unassigned_credentials,
             refresh_lock: TokioMutex::new(()),
             credentials_path,
             persist_lock: Mutex::new(()),
@@ -1878,6 +1992,9 @@ impl MultiTokenManager {
             short_speed_first_token_timeout_enabled: AtomicBool::new(ss_ttft_enabled),
             short_speed_first_token_timeout_secs: AtomicU64::new(ss_ttft_secs),
             short_speed_random_endpoint: AtomicBool::new(ss_random_endpoint),
+            account_throttle_min_hits: AtomicU32::new(throttle_min_hits),
+            account_throttle_retry_delay_ms: AtomicU64::new(throttle_retry_delay_ms),
+            account_throttle_hit_window_secs: AtomicU64::new(throttle_hit_window_secs),
             model_api_429_retry_enabled: AtomicBool::new(model_api_429_retry_enabled),
             account_rpm_limit_enabled: AtomicBool::new(rpm_limit_enabled),
             account_rpm_limit: AtomicU32::new(rpm_limit),
@@ -3066,6 +3183,38 @@ impl MultiTokenManager {
         });
     }
 
+    /// 记录一次已经返回给调用方的刷新失败，不吞掉原始错误。
+    ///
+    /// 模型列表、余额等管理路径会把错误继续往上抛；这里只负责让失败次数出现在凭据状态里，
+    /// 管理页据此把操作引导到重新登录。限流不计数。
+    fn note_refresh_failure(&self, id: u64, error: &anyhow::Error) {
+        if error.downcast_ref::<UpstreamRateLimitError>().is_some() {
+            return;
+        }
+        if error.downcast_ref::<RefreshTokenInvalidError>().is_some() {
+            if !self.try_reload_credential_from_file(id) {
+                self.report_refresh_token_invalid(id);
+            }
+            return;
+        }
+        self.report_refresh_failure(id);
+    }
+
+    async fn refresh_or_note(
+        &self,
+        id: u64,
+        credentials: &KiroCredentials,
+        proxy: Option<&ProxyConfig>,
+    ) -> anyhow::Result<KiroCredentials> {
+        match refresh_token(credentials, &self.config, proxy).await {
+            Ok(credentials) => Ok(credentials),
+            Err(error) => {
+                self.note_refresh_failure(id, &error);
+                Err(error)
+            }
+        }
+    }
+
     /// 选择优先级最高的未禁用凭据作为当前凭据（内部方法）
     ///
     /// 纯粹按优先级选择，不排除当前凭据，用于优先级变更后立即生效
@@ -3240,7 +3389,8 @@ impl MultiTokenManager {
         let Some(path) = &self.credentials_path else { return Ok(false); };
 
         // 序列化为 pretty JSON
-        let json = serde_json::to_string_pretty(&credentials).context("序列化凭据失败")?;
+        let persisted: Vec<_> = credentials.iter().chain(self.unassigned_credentials.iter()).collect();
+        let json = serde_json::to_string_pretty(&persisted).context("序列化凭据失败")?;
 
         // 原子落盘：先写临时文件再 rename（同目录 rename 原子），避免崩溃 / 并发导致半截文件。
         let tmp = path.with_extension("json.tmp");
@@ -3355,6 +3505,7 @@ impl MultiTokenManager {
                 entry.credentials.expires_at = new_expires_at;
                 entry.disabled = false;
                 entry.disabled_reason = None;
+                entry.quota_exceeded_at = None;
                 entry.refresh_failure_count = 0;
                 entry.failure_count = 0;
             }
@@ -3544,6 +3695,8 @@ impl MultiTokenManager {
 
                 // 成功 = 风控已解除，提前结束冷却
                 entry.throttled_until = None;
+                entry.account_throttle_hits = 0;
+                entry.account_throttle_window_start = None;
                 tracing::debug!(
                     "凭据 #{} API 调用成功（累计 {} 次）",
                     id,
@@ -3649,6 +3802,7 @@ impl MultiTokenManager {
                 entries[entry_index].finalize_alive_duration();
                 entries[entry_index].disabled = true;
                 entries[entry_index].disabled_reason = Some(DisabledReason::TooManyFailures);
+                entries[entry_index].quota_exceeded_at = None;
                 disabled_now = true;
                 tracing::error!("凭据 #{} 已连续失败 {} 次，已被禁用", id, failure_count);
 
@@ -3726,6 +3880,7 @@ impl MultiTokenManager {
             entry.finalize_alive_duration();
             entry.disabled = true;
             entry.disabled_reason = Some(DisabledReason::Suspended);
+            entry.quota_exceeded_at = None;
             entry.last_used_at = Some(Utc::now().to_rfc3339());
             entry.clear_self_heal_streak();
             // 设为阈值，便于在管理面板中直观看到该凭据已不可用
@@ -3794,6 +3949,7 @@ impl MultiTokenManager {
                     }
                     entry.disabled = true;
                     entry.disabled_reason = Some(DisabledReason::Suspended);
+                    entry.quota_exceeded_at = None;
                     entry.clear_self_heal_streak();
                     entry.failure_count = MAX_FAILURES_PER_CREDENTIAL;
                     entry.last_used_at = Some(Utc::now().to_rfc3339());
@@ -3915,6 +4071,7 @@ impl MultiTokenManager {
                 entry.self_heal_model = requested_model.clone();
                 entry.disabled = false;
                 entry.disabled_reason = None;
+                entry.quota_exceeded_at = None;
                 entry.failure_count = 0;
                 recovered.push((entry.id, entry.self_heal_consecutive_rounds));
             }
@@ -3975,12 +4132,14 @@ impl MultiTokenManager {
                 return self.has_available_for_request(&entries, model, group);
             }
 
+            let now = Utc::now();
             let entry = &mut entries[entry_index];
             // 禁用前先更新存活时长
             entry.finalize_alive_duration();
             entry.disabled = true;
             entry.disabled_reason = Some(DisabledReason::QuotaExceeded);
-            entry.last_used_at = Some(Utc::now().to_rfc3339());
+            entry.quota_exceeded_at = Some(now);
+            entry.last_used_at = Some(now.to_rfc3339());
             entry.clear_self_heal_streak();
             // 设为阈值，便于在管理面板中直观看到该凭据已不可用
             entry.failure_count = MAX_FAILURES_PER_CREDENTIAL;
@@ -4061,6 +4220,7 @@ impl MultiTokenManager {
                 entry.finalize_alive_duration();
                 entry.disabled = true;
                 entry.disabled_reason = Some(DisabledReason::TooManyRefreshFailures);
+                entry.quota_exceeded_at = None;
                 entry.clear_self_heal_streak();
 
                 tracing::error!(
@@ -4128,6 +4288,7 @@ impl MultiTokenManager {
             entry.finalize_alive_duration();
             entry.disabled = true;
             entry.disabled_reason = Some(DisabledReason::InvalidRefreshToken);
+            entry.quota_exceeded_at = None;
             entry.clear_self_heal_streak();
 
             tracing::error!(
@@ -4299,6 +4460,13 @@ impl MultiTokenManager {
                     proxy_url: e.credentials.proxy_url.clone(),
                     refresh_failure_count: e.refresh_failure_count,
                     disabled_reason: e.disabled_reason.map(|reason| reason.as_str().to_string()),
+                    quota_exceeded_at: if e.disabled
+                        && e.disabled_reason == Some(DisabledReason::QuotaExceeded)
+                    {
+                        e.quota_exceeded_at.map(|value| value.to_rfc3339())
+                    } else {
+                        None
+                    },
                     throttled_remaining_secs: e
                         .throttled_until
                         .and_then(|t| t.checked_duration_since(now))
@@ -4317,6 +4485,15 @@ impl MultiTokenManager {
                     },
                     metadata: e.credentials.metadata.clone(),
                     created_at: e.credentials.created_at.clone(),
+                    region: [e.credentials.auth_region.clone(), e.credentials.region.clone()]
+                        .into_iter()
+                        .flatten()
+                        .find(|value| !value.trim().is_empty()),
+                    start_url: e
+                        .credentials
+                        .start_url
+                        .clone()
+                        .filter(|value| !value.trim().is_empty()),
                 })
                 .collect(),
             current_id,
@@ -4350,6 +4527,7 @@ impl MultiTokenManager {
             }
 
             entry.disabled = disabled;
+            entry.quota_exceeded_at = None;
             if !disabled {
                 // 启用时重置失败计数
                 entry.failure_count = 0;
@@ -4375,6 +4553,45 @@ impl MultiTokenManager {
     /// 当前凭据先冷却 N 分钟，再故障转移到其它凭据。
     ///
     /// 标记凭据冷却，并在同一锁临界区内返回当前请求范围的剩余凭据数。
+    /// 记录一次账号级 429 命中，返回 `(窗口内命中次数, 是否应进入冷却)`。
+    ///
+    /// - `min_hits <= 1`：保持旧行为，首次命中即冷却。
+    /// - 窗口过期后计数从 1 重新开始；达到 `min_hits` 时清零并返回 `true`。
+    /// - 记录与实际冷却解耦：调用方拿到 `false` 时应退避后继续重试，
+    ///   拿到 `true` 时再调用 [`Self::report_account_throttled_for_request`]。
+    pub fn record_account_throttle_hit(
+        &self,
+        id: u64,
+        window: StdDuration,
+        min_hits: u32,
+    ) -> (u32, bool) {
+        if min_hits <= 1 {
+            return (1, true);
+        }
+        let now = Instant::now();
+        let mut entries = self.entries.lock();
+        let Some(entry) = entries.iter_mut().find(|e| e.id == id) else {
+            return (1, true);
+        };
+        let expired = entry
+            .account_throttle_window_start
+            .map(|start| now.saturating_duration_since(start) > window)
+            .unwrap_or(true);
+        if expired {
+            entry.account_throttle_hits = 0;
+            entry.account_throttle_window_start = Some(now);
+        }
+        entry.account_throttle_hits = entry.account_throttle_hits.saturating_add(1);
+        let hits = entry.account_throttle_hits;
+        if hits >= min_hits {
+            entry.account_throttle_hits = 0;
+            entry.account_throttle_window_start = None;
+            (hits, true)
+        } else {
+            (hits, false)
+        }
+    }
+
     pub fn report_account_throttled_for_request(
         &self,
         id: u64,
@@ -4395,6 +4612,9 @@ impl MultiTokenManager {
                 });
                 // 计入累计失败（账号限流不动连续 failure_count，避免冷却结束后误禁用）
                 entry.total_failure_count += 1;
+                // 真正进入冷却后清零命中计数，冷却结束重新开始累计
+                entry.account_throttle_hits = 0;
+                entry.account_throttle_window_start = None;
                 tracing::warn!(
                     "凭据 #{} 触发账号级限流，冷却 {} 秒",
                     id,
@@ -4428,6 +4648,8 @@ impl MultiTokenManager {
             .find(|e| e.id == id)
             .ok_or_else(|| anyhow::anyhow!("凭据不存在: {}", id))?;
         entry.throttled_until = None;
+        entry.account_throttle_hits = 0;
+        entry.account_throttle_window_start = None;
         tracing::info!("凭据 #{} 限流冷却已被手动解除", id);
         Ok(())
     }
@@ -4446,8 +4668,15 @@ impl MultiTokenManager {
             if !entry.disabled {
                 entry.finalize_alive_duration();
             }
+            let already_quota_exceeded =
+                entry.disabled && entry.disabled_reason == Some(DisabledReason::QuotaExceeded);
             entry.disabled = true;
             entry.disabled_reason = Some(DisabledReason::QuotaExceeded);
+            if already_quota_exceeded {
+                entry.quota_exceeded_at.get_or_insert_with(Utc::now);
+            } else {
+                entry.quota_exceeded_at = Some(Utc::now());
+            }
             entry.clear_self_heal_streak();
         }
         self.persist_credentials()?;
@@ -4471,6 +4700,7 @@ impl MultiTokenManager {
             }
             entry.disabled = false;
             entry.disabled_reason = None;
+            entry.quota_exceeded_at = None;
             entry.failure_count = 0;
             entry.refresh_failure_count = 0;
             entry.throttled_until = None;
@@ -4482,6 +4712,34 @@ impl MultiTokenManager {
             tracing::info!("凭据 #{} 额度已恢复，重新加入调度", id);
         }
         Ok(recovered)
+    }
+
+    /// 当后台刷新或额度复查发现 `QuotaExceeded` 凭据的 refreshToken 已永久失效（`invalid_grant`）时，
+    /// 将禁用原因切换为 `InvalidRefreshToken`，避免继续轮询死凭据或将其永久阻塞在池统计中。
+    pub fn mark_quota_exceeded_refresh_token_invalid(&self, id: u64) -> bool {
+        let updated = {
+            let mut entries = self.entries.lock();
+            let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
+                return false;
+            };
+            if !entry.disabled || entry.disabled_reason != Some(DisabledReason::QuotaExceeded) {
+                return false;
+            }
+            entry.disabled_reason = Some(DisabledReason::InvalidRefreshToken);
+            entry.quota_exceeded_at = None;
+            entry.clear_self_heal_streak();
+            tracing::warn!(
+                "凭据 #{} 额度复查时发现 refreshToken 已失效 (invalid_grant)，禁用原因已更新为 InvalidRefreshToken",
+                id
+            );
+            true
+        };
+        if updated {
+            if let Err(error) = self.persist_credentials() {
+                tracing::warn!("凭据 #{} 无效 Token 禁用状态持久化失败: {}", id, error);
+            }
+        }
+        updated
     }
 
     /// 是否允许在上游月度额度重置后自动恢复 QuotaExceeded 凭据。
@@ -4671,9 +4929,9 @@ impl MultiTokenManager {
                 if is_token_expired(&current_creds) || is_token_expiring_soon(&current_creds) {
                     let global_proxy = self.proxy.lock().clone();
                     let effective_proxy = current_creds.effective_proxy(global_proxy.as_ref());
-                    let new_creds =
-                        refresh_token(&current_creds, &self.config, effective_proxy.as_ref())
-                            .await?;
+                    let new_creds = self
+                        .refresh_or_note(id, &current_creds, effective_proxy.as_ref())
+                        .await?;
                     {
                         let mut entries = self.entries.lock();
                         let entry = entries.iter_mut().find(|entry| entry.id == id)
@@ -4882,8 +5140,9 @@ impl MultiTokenManager {
             if is_token_expired(&current_creds) || is_token_expiring_soon(&current_creds) {
                 let global_proxy = self.proxy.lock().clone();
                 let effective_proxy = current_creds.effective_proxy(global_proxy.as_ref());
-                let new_creds =
-                    refresh_token(&current_creds, &self.config, effective_proxy.as_ref()).await?;
+                let new_creds = self
+                    .refresh_or_note(id, &current_creds, effective_proxy.as_ref())
+                    .await?;
                 {
                     let mut entries = self.entries.lock();
                     let entry = entries.iter_mut().find(|entry| entry.id == id)
@@ -4996,9 +5255,9 @@ impl MultiTokenManager {
                 if is_token_expired(&current_creds) || is_token_expiring_soon(&current_creds) {
                     let global_proxy = self.proxy.lock().clone();
                     let effective_proxy = current_creds.effective_proxy(global_proxy.as_ref());
-                    let new_creds =
-                        refresh_token(&current_creds, &self.config, effective_proxy.as_ref())
-                            .await?;
+                    let new_creds = self
+                        .refresh_or_note(id, &current_creds, effective_proxy.as_ref())
+                        .await?;
                     {
                         let mut entries = self.entries.lock();
                         let entry = entries.iter_mut().find(|entry| entry.id == id)
@@ -5070,6 +5329,8 @@ impl MultiTokenManager {
     /// - `Ok(u64)` - 新凭据 ID
     /// - `Err(_)` - 验证失败或添加失败
     pub async fn add_credential(self: &Arc<Self>, new_cred: KiroCredentials) -> anyhow::Result<u64> {
+        anyhow::ensure!(!self.credential_id_allocation_blocked,
+            "成本库无法读取，暂不能安全分配凭据编号；请恢复 costs.db 并重启服务后重试");
         // 1. 基本验证
         if new_cred.is_api_key_credential() {
             let api_key = new_cred
@@ -5223,10 +5484,13 @@ impl MultiTokenManager {
                 refresh_failure_count: 0,
                 disabled: false,
                 disabled_reason: None,
+                quota_exceeded_at: None,
                 success_count: 0,
                 total_credits: 0.0,
                 last_used_at: None,
                 throttled_until: None,
+                account_throttle_hits: 0,
+                account_throttle_window_start: None,
                 rpm_window: VecDeque::new(),
                 self_heal_consecutive_rounds: 0,
                 self_heal_total_count: 0,
@@ -5633,6 +5897,68 @@ impl MultiTokenManager {
         Ok(())
     }
 
+    /// Replaces an existing account with the complete credential set from one external IdP login.
+    pub async fn replace_external_idp_relogin_credentials(
+        &self,
+        id: u64,
+        update: ExternalIdpReloginCredentials,
+    ) -> anyhow::Result<()> {
+        validate_refresh_token_str(&update.refresh_token)?;
+
+        if update.access_token.is_empty()
+            || update.client_id.is_empty()
+            || update.token_endpoint.is_empty()
+        {
+            anyhow::bail!("企业 SSO (external_idp) 重新登录返回的凭据不完整");
+        }
+
+        crate::kiro::model::credentials::validate_external_idp_endpoint(&update.token_endpoint)
+            .map_err(|e| anyhow::anyhow!("External IdP tokenEndpoint 被拒绝: {}", e))?;
+
+        {
+            let _guard = self.refresh_lock.lock().await;
+            let mut entries = self.entries.lock();
+            let idx = entries
+                .iter()
+                .position(|entry| entry.id == id)
+                .ok_or_else(|| anyhow::anyhow!("凭据不存在: {}", id))?;
+
+            if refresh_token_duplicate_exists(&entries, &update.refresh_token, Some(idx)) {
+                anyhow::bail!("refreshToken 与其他凭据重复");
+            }
+
+            let entry = &mut entries[idx];
+            entry.credentials.access_token = Some(update.access_token);
+            entry.credentials.refresh_token = Some(update.refresh_token);
+            entry.credentials.expires_at = update.expires_at;
+            entry.credentials.auth_method = Some("external_idp".to_string());
+            entry.credentials.provider = Some(update.provider);
+            entry.credentials.client_id = Some(update.client_id);
+            entry.credentials.client_secret = None;
+            entry.credentials.token_endpoint = Some(update.token_endpoint);
+            entry.credentials.issuer_url = Some(update.issuer_url);
+            entry.credentials.scopes = update.scopes.filter(|s| !s.trim().is_empty());
+            if let Some(region) = update.region.filter(|s| !s.trim().is_empty()) {
+                entry.credentials.region = Some(region.clone());
+                entry.credentials.auth_region = Some(region);
+            }
+            if let Some(email) = update.email.filter(|s| !s.trim().is_empty()) {
+                entry.credentials.email = Some(email);
+            }
+            entry.credentials.start_url = None;
+            entry.credentials.profile_arn = None;
+            entry.credentials.kiro_api_key = None;
+
+            entry.reset_health();
+        }
+
+        self.invalidate_model_cache(id);
+        self.persist_credentials()?;
+        self.select_highest_priority();
+        tracing::info!("凭据 #{} 企业 SSO (external_idp) 凭据已完整更新", id);
+        Ok(())
+    }
+
     /// 强制刷新指定凭据的 Token（Admin API）
     ///
     /// 无条件调用上游 API 重新获取 access token，不检查是否过期。
@@ -5654,8 +5980,9 @@ impl MultiTokenManager {
             // 无条件调用 refresh_token
             let global_proxy = self.proxy.lock().clone();
             let effective_proxy = credentials.effective_proxy(global_proxy.as_ref());
-            let new_creds =
-                refresh_token(&credentials, &self.config, effective_proxy.as_ref()).await?;
+            let new_creds = self
+                .refresh_or_note(id, &credentials, effective_proxy.as_ref())
+                .await?;
 
             // 更新 entries 中对应凭据
             let mut entries = self.entries.lock();
@@ -5852,13 +6179,32 @@ impl MultiTokenManager {
         self.account_throttle_cooldown_secs.load(Ordering::Relaxed)
     }
 
-    /// 设置账号级 429 限流故障转移配置（Admin API）
+    /// 获取"窗口内累计多少次账号级 429 才冷却"（Admin API）
+    pub fn get_account_throttle_min_hits(&self) -> u32 {
+        self.account_throttle_min_hits.load(Ordering::Relaxed)
+    }
+
+    /// 获取未达阈值时的重试退避毫秒数（Admin API）
+    pub fn get_account_throttle_retry_delay_ms(&self) -> u64 {
+        self.account_throttle_retry_delay_ms.load(Ordering::Relaxed)
+    }
+
+    /// 获取账号级 429 命中计数的滑动窗口秒数（Admin API）
+    pub fn get_account_throttle_hit_window_secs(&self) -> u64 {
+        self.account_throttle_hit_window_secs.load(Ordering::Relaxed)
+    }
+
+    /// 设置账号级 429 限流配置（Admin API）
     ///
     /// 任一参数传 `None` 表示不修改该字段。
+    #[allow(clippy::too_many_arguments)]
     pub fn set_account_throttle_config(
         &self,
         failover: Option<bool>,
         cooldown_secs: Option<u64>,
+        min_hits: Option<u32>,
+        retry_delay_ms: Option<u64>,
+        hit_window_secs: Option<u64>,
     ) -> anyhow::Result<()> {
         if let Some(secs) = cooldown_secs {
             // 限定一个合理范围：1 秒到 24 小时
@@ -5866,15 +6212,41 @@ impl MultiTokenManager {
                 anyhow::bail!("冷却时长必须在 1..=86400 秒内: {}", secs);
             }
         }
+        if let Some(hits) = min_hits {
+            if !(1..=100).contains(&hits) {
+                anyhow::bail!("触发冷却的 429 次数必须在 1..=100 内: {}", hits);
+            }
+        }
+        if let Some(delay) = retry_delay_ms {
+            if delay > 60_000 {
+                anyhow::bail!("重试退避必须在 0..=60000 毫秒内: {}", delay);
+            }
+        }
+        if let Some(window) = hit_window_secs {
+            if !(1..=3_600).contains(&window) {
+                anyhow::bail!("429 命中窗口必须在 1..=3600 秒内: {}", window);
+            }
+        }
 
         let _update_guard = self.runtime_config_update_lock.lock();
 
         let prev_failover = self.get_account_throttle_failover();
         let prev_cooldown = self.get_account_throttle_cooldown_secs();
+        let prev_min_hits = self.get_account_throttle_min_hits();
+        let prev_retry_delay = self.get_account_throttle_retry_delay_ms();
+        let prev_hit_window = self.get_account_throttle_hit_window_secs();
         let new_failover = failover.unwrap_or(prev_failover);
         let new_cooldown = cooldown_secs.unwrap_or(prev_cooldown);
+        let new_min_hits = min_hits.unwrap_or(prev_min_hits);
+        let new_retry_delay = retry_delay_ms.unwrap_or(prev_retry_delay);
+        let new_hit_window = hit_window_secs.unwrap_or(prev_hit_window);
 
-        if new_failover == prev_failover && new_cooldown == prev_cooldown {
+        if new_failover == prev_failover
+            && new_cooldown == prev_cooldown
+            && new_min_hits == prev_min_hits
+            && new_retry_delay == prev_retry_delay
+            && new_hit_window == prev_hit_window
+        {
             return Ok(());
         }
 
@@ -5882,32 +6254,60 @@ impl MultiTokenManager {
             .store(new_failover, Ordering::Relaxed);
         self.account_throttle_cooldown_secs
             .store(new_cooldown, Ordering::Relaxed);
+        self.account_throttle_min_hits
+            .store(new_min_hits, Ordering::Relaxed);
+        self.account_throttle_retry_delay_ms
+            .store(new_retry_delay, Ordering::Relaxed);
+        self.account_throttle_hit_window_secs
+            .store(new_hit_window, Ordering::Relaxed);
 
-        if let Err(err) = self.persist_account_throttle_config(new_failover, new_cooldown) {
+        if let Err(err) = self.persist_account_throttle_config(
+            new_failover,
+            new_cooldown,
+            new_min_hits,
+            new_retry_delay,
+            new_hit_window,
+        ) {
             // 回滚内存值
             self.account_throttle_failover
                 .store(prev_failover, Ordering::Relaxed);
             self.account_throttle_cooldown_secs
                 .store(prev_cooldown, Ordering::Relaxed);
+            self.account_throttle_min_hits
+                .store(prev_min_hits, Ordering::Relaxed);
+            self.account_throttle_retry_delay_ms
+                .store(prev_retry_delay, Ordering::Relaxed);
+            self.account_throttle_hit_window_secs
+                .store(prev_hit_window, Ordering::Relaxed);
             return Err(err);
         }
 
         tracing::info!(
-            "账号级 429 限流配置已更新: failover={}, cooldown_secs={}",
+            "账号级 429 限流配置已更新: failover={}, cooldown_secs={}, min_hits={}, retry_delay_ms={}, hit_window_secs={}",
             new_failover,
-            new_cooldown
+            new_cooldown,
+            new_min_hits,
+            new_retry_delay,
+            new_hit_window
         );
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn persist_account_throttle_config(
         &self,
         failover: bool,
         cooldown_secs: u64,
+        min_hits: u32,
+        retry_delay_ms: u64,
+        hit_window_secs: u64,
     ) -> anyhow::Result<()> {
         self.update_config_file(move |config| {
             config.account_throttle_failover = failover;
             config.account_throttle_cooldown_secs = cooldown_secs;
+            config.account_throttle_min_hits = min_hits;
+            config.account_throttle_retry_delay_ms = retry_delay_ms;
+            config.account_throttle_hit_window_secs = hit_window_secs;
         })
     }
 
@@ -6685,6 +7085,72 @@ mod tests {
     use super::*;
     use crate::kiro::model::credentials::{BUILDER_ID_PROFILE_ARN, SOCIAL_PROFILE_ARN};
     use std::sync::Arc;
+
+    #[test]
+    fn account_throttle_hits_accumulate_until_threshold() {
+        let manager = MultiTokenManager::new(
+            Config::default(),
+            vec![grouped_cred("throttle-dummy-token", &[])],
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        let window = StdDuration::from_secs(60);
+        assert_eq!(manager.record_account_throttle_hit(1, window, 3), (1, false));
+        assert_eq!(manager.record_account_throttle_hit(1, window, 3), (2, false));
+        assert_eq!(manager.record_account_throttle_hit(1, window, 3), (3, true));
+        // 达到阈值后计数清零，冷却结束重新开始
+        assert_eq!(manager.record_account_throttle_hit(1, window, 3), (1, false));
+    }
+
+    #[test]
+    fn account_throttle_min_hits_one_keeps_original_behavior() {
+        let manager = MultiTokenManager::new(
+            Config::default(),
+            vec![grouped_cred("throttle-dummy-token", &[])],
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            manager.record_account_throttle_hit(1, StdDuration::from_secs(60), 1),
+            (1, true)
+        );
+    }
+
+    #[test]
+    fn account_throttle_hits_reset_after_window() {
+        let manager = MultiTokenManager::new(
+            Config::default(),
+            vec![grouped_cred("throttle-dummy-token", &[])],
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        // 零长窗口：第二次命中必然已过期，计数值回到 1
+        let window = StdDuration::ZERO;
+        assert_eq!(manager.record_account_throttle_hit(1, window, 3), (1, false));
+        assert_eq!(manager.record_account_throttle_hit(1, window, 3), (1, false));
+    }
+
+    #[test]
+    fn account_throttle_hits_reset_on_success() {
+        let manager = MultiTokenManager::new(
+            Config::default(),
+            vec![grouped_cred("throttle-dummy-token", &[])],
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        let window = StdDuration::from_secs(60);
+        assert_eq!(manager.record_account_throttle_hit(1, window, 3), (1, false));
+        manager.report_success_for_request(1, None);
+        assert_eq!(manager.record_account_throttle_hit(1, window, 3), (1, false));
+    }
 
     #[test]
     fn refresh_merge_preserves_concurrent_proxy_changes() {
@@ -7764,6 +8230,13 @@ mod tests {
         .unwrap();
 
         manager.report_quota_exhausted(1);
+        let exhausted = manager
+            .snapshot()
+            .entries
+            .into_iter()
+            .find(|entry| entry.id == 1)
+            .unwrap();
+        assert!(exhausted.quota_exceeded_at.is_some());
         assert!(manager.recover_quota_exceeded(1).unwrap());
         let first = manager
             .snapshot()
@@ -7773,6 +8246,7 @@ mod tests {
             .unwrap();
         assert!(!first.disabled);
         assert_eq!(first.disabled_reason, None);
+        assert_eq!(first.quota_exceeded_at, None);
 
         manager.report_suspended(2);
         assert!(!manager.recover_quota_exceeded(2).unwrap());
@@ -7784,6 +8258,67 @@ mod tests {
             .unwrap();
         assert!(second.disabled);
         assert_eq!(second.disabled_reason.as_deref(), Some("Suspended"));
+    }
+
+    #[test]
+    fn quota_exceeded_timestamp_persists_across_restart_and_clears_on_invalid_token() {
+        let dir = std::env::temp_dir().join(format!("kiro-qe-persist-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("credentials.json");
+        let cred = KiroCredentials {
+            id: Some(1),
+            refresh_token: Some("rt-test".repeat(8)),
+            ..KiroCredentials::default()
+        };
+        std::fs::write(&path, serde_json::to_string_pretty(&vec![cred.clone()]).unwrap()).unwrap();
+
+        let recorded_at = {
+            let manager = MultiTokenManager::new(
+                Config::default(),
+                vec![cred],
+                None,
+                Some(path.clone()),
+                true,
+            )
+            .unwrap();
+            manager.disable_quota_exceeded(1).unwrap();
+            manager.snapshot().entries[0]
+                .quota_exceeded_at
+                .clone()
+                .unwrap()
+        };
+
+        let reloaded_creds: Vec<KiroCredentials> =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            reloaded_creds[0].quota_exceeded_at.as_deref(),
+            Some(recorded_at.as_str())
+        );
+
+        let restarted = MultiTokenManager::new(
+            Config::default(),
+            reloaded_creds,
+            None,
+            Some(path.clone()),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            restarted.snapshot().entries[0].quota_exceeded_at.as_deref(),
+            Some(recorded_at.as_str())
+        );
+
+        assert!(restarted.mark_quota_exceeded_refresh_token_invalid(1));
+        let entry = &restarted.snapshot().entries[0];
+        assert!(entry.disabled);
+        assert_eq!(entry.disabled_reason.as_deref(), Some("InvalidRefreshToken"));
+        assert_eq!(entry.quota_exceeded_at, None);
+        let after_invalid: Vec<KiroCredentials> =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(after_invalid[0].quota_exceeded_at.is_none());
+
+        drop(restarted);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -8424,6 +8959,33 @@ mod tests {
         assert_eq!(snapshot.current_id, 2);
     }
 
+    #[test]
+    fn note_refresh_failure_counts_and_disables_invalid_token() {
+        let manager =
+            MultiTokenManager::new(Config::default(), vec![KiroCredentials::default()], None, None, false)
+                .unwrap();
+
+        manager.note_refresh_failure(1, &anyhow::anyhow!("IdC Token 刷新失败: 400 invalid_request"));
+        let entry = manager.snapshot().entries.into_iter().find(|e| e.id == 1).unwrap();
+        assert_eq!(entry.refresh_failure_count, 1);
+        assert!(!entry.disabled);
+
+        manager.note_refresh_failure(
+            1,
+            &UpstreamRateLimitError::new(None).into(),
+        );
+        let entry = manager.snapshot().entries.into_iter().find(|e| e.id == 1).unwrap();
+        assert_eq!(entry.refresh_failure_count, 1);
+
+        let invalid = RefreshTokenInvalidError {
+            message: "invalid_grant".to_string(),
+        };
+        manager.note_refresh_failure(1, &anyhow::Error::from(invalid));
+        let entry = manager.snapshot().entries.into_iter().find(|e| e.id == 1).unwrap();
+        assert!(entry.disabled);
+        assert_eq!(entry.disabled_reason.as_deref(), Some("InvalidRefreshToken"));
+    }
+
     #[tokio::test]
     async fn test_multi_token_manager_refresh_failure_disabled_is_not_auto_recovered() {
         let config = Config::default();
@@ -8737,6 +9299,18 @@ mod tests {
 
     /// BuilderID 账号没有真实 profile，必须原样发占位符 ARN 才回 200；
     /// 剥掉它（`effective_profile_arn` 的语义）会被拒 403 / 400。
+    #[test]
+    fn test_unsupported_kiro_version_detection() {
+        let body = r#"{"message":"This version of Kiro is no longer supported. Please update to the latest version of Kiro to continue.","reason":"FEATURE_NOT_SUPPORTED"}"#;
+        assert!(is_unsupported_kiro_version(403, body));
+        assert!(!is_unsupported_kiro_version(
+            403,
+            r#"{"message":"User is not authorized to make this call.","reason":null}"#
+        ));
+        assert!(!is_unsupported_kiro_version(400, body));
+        assert!(!is_unsupported_kiro_version(500, body));
+    }
+
     #[test]
     fn test_usage_rest_urls_send_builder_id_placeholder() {
         let credentials = KiroCredentials {
@@ -9243,6 +9817,9 @@ mod tests {
                     model_name: None,
                     description: None,
                     token_limits: None,
+                    rate_multiplier: None,
+                    rate_unit: None,
+                    additional_model_request_fields_schema: None,
                 })
                 .collect(),
         }
