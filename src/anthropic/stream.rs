@@ -1672,6 +1672,8 @@ pub struct StreamContext {
     repeat_guard_run: u32,
     /// 复读熔断：是否已经触发过熔断（触发后本轮后续文本一律丢弃，不再吐、不写历史）。
     repeat_guard_tripped: bool,
+    /// 已经就「tool_use 前漏出 stray token」打过诊断日志的 tool_use_id，避免分块事件重复打。
+    stray_leak_logged_ids: std::collections::HashSet<String>,
     /// 上游空响应：流正常结束但没有任何输出，收尾时改发 overloaded_error。
     empty_response: bool,
     /// 工具调用 JSON 校验器：按 tool_use_id 累积，`stop` 时整体解析。
@@ -1779,6 +1781,7 @@ impl StreamContext {
             repeat_guard_last_line: String::new(),
             repeat_guard_run: 0,
             repeat_guard_tripped: false,
+            stray_leak_logged_ids: std::collections::HashSet::new(),
             empty_response: false,
             tool_json_accumulator: ToolJsonAccumulator::new(),
             tool_json_error: None,
@@ -2575,6 +2578,23 @@ impl StreamContext {
         // H2：本轮有原生 tool_use。识别器扣住的文本按原顺序放出，之后的 `<invoke>` 文本不再合成。
         let held = self.invoke_sniffer.abandon();
         events.extend(self.emit_sniffed(held));
+
+        // 诊断：结构化 tool_use 开始时，若刚放出的正文尾部是 stray token 行
+        //（call/count/card），说明退化 token 已经漏给客户端（`<invoke>` 文本路径的
+        // 剥离不覆盖这里）。只记日志，不改输出，便于事后定位。
+        if STRAY_INVOKE_TOKENS.contains(&self.repeat_guard_last_line.as_str())
+            && self.repeat_guard_run > 0
+            && self.stray_leak_logged_ids.insert(tool_use.tool_use_id.clone())
+        {
+            tracing::warn!(
+                message_id = %self.message_id,
+                model = %self.model,
+                tool_name = %tool_use.name,
+                stray_token = %self.repeat_guard_last_line,
+                repeat_count = self.repeat_guard_run,
+                "结构化 tool_use 前检测到 stray token 行已输出给客户端（上游模型退化，未被剥离）"
+            );
+        }
 
         // tool_use 必须发生在 thinking 结束之后。
         // 但当 `</thinking>` 后面没有 `\n\n`（例如紧跟 tool_use 或流结束）时，
@@ -5185,6 +5205,37 @@ mod tests {
         all.extend(ctx.generate_final_events());
         let tools = collect_tool_uses(&all);
         assert!(tools.is_empty(), "工具表为空时不应捞回: {:?}", tools);
+    }
+
+    /// 结构化 tool_use 前的 stray token 行：当前不剥离（只记 warn 日志），
+    /// 这里固定「已漏出且被记录」的现状，剥离方案确定后再改断言。
+    #[test]
+    fn test_structured_tool_use_after_stray_cards_is_logged_not_stripped() {
+        let mut ctx = StreamContext::new_with_thinking(
+            "test-model",
+            1,
+            false,
+            HashMap::new(),
+            test_known_tools(),
+        );
+        let _ = ctx.generate_initial_events();
+        let mut all = Vec::new();
+        all.extend(ctx.process_assistant_response("开始构建。\n\ncard\n\ncard\n\ncard\n\ncard\n"));
+        all.extend(ctx.process_kiro_event(&Event::ToolUse(
+            crate::kiro::model::events::ToolUseEvent {
+                name: "wait_agent".to_string(),
+                tool_use_id: "tooluse_1".to_string(),
+                input: "{}".to_string(),
+                stop: true,
+            },
+        )));
+        // 同一 tool_use_id 的后续分块不应重复登记。
+        assert_eq!(ctx.repeat_guard_last_line, "card");
+        assert_eq!(ctx.repeat_guard_run, 4);
+        assert!(ctx.stray_leak_logged_ids.contains("tooluse_1"));
+        assert_eq!(ctx.stray_leak_logged_ids.len(), 1);
+        let text = collect_text_content(&all);
+        assert!(text.contains("card"), "现状：card 会漏到正文: {text:?}");
     }
 
     /// 🅲：stray token `card` 也应被剥掉，块仍被捞回。

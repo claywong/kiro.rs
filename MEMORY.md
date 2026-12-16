@@ -37,3 +37,19 @@
   硬编码制造 75%～90% 命中率。
 - 已知边界：尚未按模型执行 512～4096 token 的最小缓存阈值；并发请求中条目在
   上游响应开始前即可见；JSON 解析会规范化对象键序，无法复现原始线序变化导致的失效。
+
+## 上游退化 stray token（call / count / card）
+
+- 上游模型（Opus、Sonnet 均出现过）在长上下文退化时，会在工具调用前吐出单独一行的
+  `call` / `count` / `card`。集合定义在 `stream.rs` 的 `STRAY_INVOKE_TOKENS`。
+- 处理分两条路径：文本形式的 `<invoke>` 块由 `strip_trailing_stray_tokens` 剥掉尾部
+  stray 行；结构化 `toolUseEvent` 路径（`process_tool_use`）不剥离，扣住的正文原样放出。
+  所以结构化工具调用前的几行 `card` 会漏给客户端，这是已知缺口，不是解析错误。
+- 复读熔断要求同一 token 连续独占一行达到 32 次（`REPEAT_GUARD_TRIP_THRESHOLD`）才触发，
+  并以可重试的 `stream_interrupted` 结束本轮；少量重复（如 4 行）不会触发。
+- 目前只对结构化 `tool_use` 前漏出的 stray 行打 `warn` 日志（关键字
+  「结构化 tool_use 前检测到 stray token」，同一 `tool_use_id` 只记一次），不改输出。
+- 日志只写 stdout，systemd 下进 journal，用 `sudo journalctl -u kiro-rs.service` 查；
+  `config/traces.db` 只存状态与 token 数，不存正文，无法据此还原某条消息的输出。
+- 未知上游事件类型落入 `Event::Unknown {}`，在流式与非流式路径都被静默丢弃，且不带事件名，
+  排查「上游是否新增事件」时没有现成线索。
