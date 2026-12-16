@@ -17,8 +17,9 @@ use crate::model::config::TlsBackend;
 const METADATA_URL: &str =
     "https://prod.download.desktop.kiro.dev/stable/metadata-linux-x64-stable.json";
 
-/// 与 xwteam/kiro2api v0.23.0 的 IDE 默认版本保持一致。
-pub const IDE_UA_KIRO_VERSION: &str = "1.7.25";
+/// 官方 Kiro IDE 的 currentRelease（2026-12-15 稳定版，抓官方 1.7.43 的 agent 扩展
+/// kiro.kiro-agent v1.1.1501 核对）。
+pub const IDE_UA_KIRO_VERSION: &str = "1.7.43";
 
 /// 管理接口沿用固定版本，不受用户单独配置的对话版本影响。
 pub const USAGE_API_KIRO_VERSION: &str = IDE_UA_KIRO_VERSION;
@@ -30,9 +31,9 @@ pub const USAGE_API_AWS_SDK_VERSION: &str = "1.0.34";
 /// 出现在 `aws-sdk-js/<v>` 与 `api/kiroruntime#<v>`。
 pub const KIRO_RUNTIME_SDK_VERSION: &str = "1.0.0";
 
-/// 官方 IDE 1.7.25 内置的 agent 运行时（KAS）版本，出现在新服务调用的 UA 尾部。
-/// 与 xwteam/kiro2api 的 `KIRO_AGENT_VERSION` 保持一致。
-pub const KIRO_AGENT_VERSION: &str = "0.66.164";
+/// 官方 IDE 1.7.43 内置的 agent 运行时（KAS，kiro-agent-monorepo）版本，出现在新服务
+/// 调用 UA 尾部的 `KAS/<v>`。抓官方 1.7.43 的 agent 扩展（Aif="0.66.172"）核对。
+pub const KIRO_AGENT_VERSION: &str = "0.66.172";
 
 /// 旧版配置曾将 CLI 版本写入 `kiroVersion`。读取旧文件时按未指定 IDE 版本处理。
 const LEGACY_KIRO_VERSION: &str = "2.3.0";
@@ -136,8 +137,8 @@ mod ide_fallback_tests {
         use crate::model::config::Config;
 
         for config in [Config::default(), serde_json::from_str("{}").unwrap()] {
-            assert_eq!(config.kiro_version, "1.7.25");
-            assert_eq!(config.node_version, "24.22.1");
+            assert_eq!(config.kiro_version, "1.7.43");
+            assert_eq!(config.node_version, "24.22.3");
             assert_eq!(effective_ide(&config.kiro_version), USAGE_API_KIRO_VERSION);
         }
     }

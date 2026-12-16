@@ -613,8 +613,8 @@ mod tests {
             request.headers()["user-agent"].to_str().unwrap().to_owned()
         };
         let ide = user_agent(&IdeEndpoint::new());
-        assert!(ide.contains("KiroIDE-1.7.25-"));
-        assert!(ide.contains("md/nodejs#24.22.1"));
+        assert!(ide.contains("KiroIDE-1.7.43-"));
+        assert!(ide.contains("md/nodejs#24.22.3"));
         assert!(user_agent(&CliEndpoint::new()).contains("md/appVersion-3.10.2"));
     }
 

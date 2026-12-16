@@ -1149,7 +1149,8 @@ fn default_system_version() -> String {
 }
 
 fn default_node_version() -> String {
-    "24.22.1".to_string()
+    // 官方 Kiro IDE 1.7.43 内置 Electron 44（Node v24.22.3）。
+    "24.22.3".to_string()
 }
 
 fn default_count_tokens_auth_type() -> String {

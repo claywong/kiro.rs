@@ -71,7 +71,7 @@ impl IdeEndpoint {
         self.host(ctx).ends_with(".kiro.dev")
     }
 
-    /// 新服务（KiroRuntime）调用的 UA 尾部，照官方 IDE 1.7.25：
+    /// 新服务（KiroRuntime）调用的 UA 尾部，照官方 IDE 1.7.43：
     /// `KiroIDE-<版本>-<机器码>-KAS/<agent 版本> acp-client/kiro-ide`。
     fn kiro_runtime_ua_suffix(&self, ctx: &RequestContext<'_>) -> String {
         format!(
