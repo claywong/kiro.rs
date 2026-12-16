@@ -65,7 +65,31 @@ impl IdeEndpoint {
         }
     }
 
+    /// 实际主机是否为新服务 `*.kiro.dev`。默认 `ide` 端点的主机跟随 `apiDomain`，
+    /// 所以按解析出的主机判断，而不是按端点类型。
+    fn is_kiro_runtime_host(&self, ctx: &RequestContext<'_>) -> bool {
+        self.host(ctx).ends_with(".kiro.dev")
+    }
+
+    /// 新服务（KiroRuntime）调用的 UA 尾部，照官方 IDE 1.7.25：
+    /// `KiroIDE-<版本>-<机器码>-KAS/<agent 版本> acp-client/kiro-ide`。
+    fn kiro_runtime_ua_suffix(&self, ctx: &RequestContext<'_>) -> String {
+        format!(
+            "KiroIDE-{}-{}-KAS/{} acp-client/kiro-ide",
+            kiro_version::effective_ide(&ctx.config.kiro_version),
+            ctx.machine_id,
+            kiro_version::KIRO_AGENT_VERSION
+        )
+    }
+
     fn x_amz_user_agent(&self, ctx: &RequestContext<'_>) -> String {
+        if self.is_kiro_runtime_host(ctx) {
+            return format!(
+                "aws-sdk-js/{} {}",
+                kiro_version::KIRO_RUNTIME_SDK_VERSION,
+                self.kiro_runtime_ua_suffix(ctx)
+            );
+        }
         format!(
             "aws-sdk-js/{} KiroIDE-{}-{}",
             kiro_version::USAGE_API_AWS_SDK_VERSION,
@@ -75,6 +99,18 @@ impl IdeEndpoint {
     }
 
     fn user_agent(&self, ctx: &RequestContext<'_>) -> String {
+        if self.is_kiro_runtime_host(ctx) {
+            // `m/N`：显式指定了 endpoint；重试由 agent 自己的包装器管，没有 retry mode 特性位。
+            let sdk = kiro_version::KIRO_RUNTIME_SDK_VERSION;
+            return format!(
+                "aws-sdk-js/{} ua/2.1 os/{} lang/js md/nodejs#{} api/kiroruntime#{} m/N {}",
+                sdk,
+                ctx.config.system_version,
+                ctx.config.node_version,
+                sdk,
+                self.kiro_runtime_ua_suffix(ctx)
+            );
+        }
         let sdk = kiro_version::USAGE_API_AWS_SDK_VERSION;
         format!(
             "aws-sdk-js/{} ua/2.1 os/{} lang/js md/nodejs#{} api/codewhispererstreaming#{} m/E KiroIDE-{}-{}",
@@ -211,7 +247,7 @@ mod tests {
             token: "t",
             machine_id: "m",
             config: &config,
-            api_domain: Default::default(),
+            api_domain: crate::model::config::ApiDomain::Amazonaws,
         };
         let endpoint = super::IdeEndpoint::new();
 
@@ -228,6 +264,51 @@ mod tests {
                 ua.contains(&format!("aws-sdk-js/{}", USAGE_API_AWS_SDK_VERSION)),
                 "UA 的 SDK 版本应与用量链路统一: {ua}"
             );
+        }
+    }
+
+    /// 主机落在 `*.kiro.dev`（默认 apiDomain 下的 ide 端点，以及 runtime 端点）时，
+    /// UA 必须是官方 IDE 新服务的 kiroruntime 写法；q / codewhisperer 主机保持旧写法。
+    #[test]
+    fn test_kiro_runtime_host_uses_kiroruntime_user_agent() {
+        use crate::kiro::endpoint::RequestContext;
+        use crate::kiro::kiro_version::{IDE_UA_KIRO_VERSION, KIRO_AGENT_VERSION};
+        use crate::kiro::model::credentials::KiroCredentials;
+        use crate::model::config::{ApiDomain, Config};
+
+        let config = Config::default();
+        let credentials = KiroCredentials::default();
+        let ctx = |api_domain| RequestContext {
+            credentials: &credentials,
+            token: "t",
+            machine_id: "m",
+            config: &config,
+            api_domain,
+        };
+        let suffix = format!("KiroIDE-{IDE_UA_KIRO_VERSION}-m-KAS/{KIRO_AGENT_VERSION} acp-client/kiro-ide");
+
+        for (endpoint, domain) in [
+            (super::IdeEndpoint::new(), ApiDomain::Kiro),
+            (super::IdeEndpoint::runtime(), ApiDomain::Amazonaws),
+        ] {
+            let c = ctx(domain);
+            assert_eq!(endpoint.x_amz_user_agent(&c), format!("aws-sdk-js/1.0.0 {suffix}"));
+            assert_eq!(
+                endpoint.user_agent(&c),
+                format!(
+                    "aws-sdk-js/1.0.0 ua/2.1 os/{} lang/js md/nodejs#{} api/kiroruntime#1.0.0 m/N {suffix}",
+                    config.system_version, config.node_version
+                )
+            );
+        }
+
+        for (endpoint, domain) in [
+            (super::IdeEndpoint::new(), ApiDomain::Amazonaws),
+            (super::IdeEndpoint::codewhisperer(), ApiDomain::Kiro),
+        ] {
+            let ua = endpoint.user_agent(&ctx(domain));
+            assert!(ua.contains("api/codewhispererstreaming#"), "{ua}");
+            assert!(!ua.contains("KAS/"), "{ua}");
         }
     }
 

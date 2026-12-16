@@ -26,6 +26,14 @@ pub const USAGE_API_KIRO_VERSION: &str = IDE_UA_KIRO_VERSION;
 /// 保留本项目现有的 SDK 协议版本。
 pub const USAGE_API_AWS_SDK_VERSION: &str = "1.0.34";
 
+/// 官方 IDE 新服务（KiroRuntime，`runtime.{region}.kiro.dev`）客户端的 SDK 版本，
+/// 出现在 `aws-sdk-js/<v>` 与 `api/kiroruntime#<v>`。
+pub const KIRO_RUNTIME_SDK_VERSION: &str = "1.0.0";
+
+/// 官方 IDE 1.7.25 内置的 agent 运行时（KAS）版本，出现在新服务调用的 UA 尾部。
+/// 与 xwteam/kiro2api 的 `KIRO_AGENT_VERSION` 保持一致。
+pub const KIRO_AGENT_VERSION: &str = "0.66.164";
+
 /// 旧版配置曾将 CLI 版本写入 `kiroVersion`。读取旧文件时按未指定 IDE 版本处理。
 const LEGACY_KIRO_VERSION: &str = "2.3.0";
 
