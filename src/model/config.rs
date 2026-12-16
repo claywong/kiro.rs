@@ -17,16 +17,12 @@ impl Default for TlsBackend {
     }
 }
 
-/// 对话 / MCP 请求使用的上游域名。
-///
-/// - `Amazonaws`（默认）：`q.{region}.amazonaws.com`
-/// - `Kiro`：`runtime.{region}.kiro.dev`，新版 Kiro IDE / Kiro CLI 使用的域名，
-///   官方客户端仅内置 us-east-1、eu-central-1 等少数区域
+/// 对话、MCP 和管理接口使用的上游域名。默认使用 Kiro 的分离域名。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum ApiDomain {
-    #[default]
     Amazonaws,
+    #[default]
     Kiro,
 }
 
@@ -972,8 +968,7 @@ pub struct Config {
     #[serde(default = "default_endpoint")]
     pub default_endpoint: String,
 
-    /// 对话 / MCP 请求的上游域名：`amazonaws`（默认）或 `kiro`。
-    /// 仅影响 ide / cli 端点的 generateAssistantResponse 与 mcp，不影响 token 刷新和用量查询
+    /// 默认使用 Kiro Runtime 和 Management。显式设置 amazonaws 可切回 Q 域名。
     #[serde(default)]
     pub api_domain: ApiDomain,
 
@@ -1145,13 +1140,8 @@ fn default_region() -> String {
     "us-east-1".to_string()
 }
 
-/// `kiroVersion` 的默认值。
-///
-/// 历史原因这里是 kiro-cli 的产品版本。IDE 类 UA（IDE 端点、Social token 刷新）
-/// 不会直接用它兜底——那会发出不存在的 `KiroIDE-2.3.0` 而被上游按准入条件拒掉；
-/// 详见 `kiro::kiro_version::effective_ide`。CLI 端点的 appVersion 已改用自己的常量。
 fn default_kiro_version() -> String {
-    "2.3.0".to_string()
+    crate::kiro::kiro_version::IDE_UA_KIRO_VERSION.to_string()
 }
 
 fn default_system_version() -> String {
@@ -1159,7 +1149,7 @@ fn default_system_version() -> String {
 }
 
 fn default_node_version() -> String {
-    "22.22.0".to_string()
+    "24.22.1".to_string()
 }
 
 fn default_count_tokens_auth_type() -> String {

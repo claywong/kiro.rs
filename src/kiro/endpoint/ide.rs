@@ -4,8 +4,8 @@
 //! - API: `https://{host}/generateAssistantResponse`
 //! - MCP: `https://{host}/mcp`
 //!
-//! `host` 由 `config.apiDomain` 决定：`q.{api_region}.amazonaws.com`（默认）或
-//! `runtime.{api_region}.kiro.dev`。
+//! `host` 由 `config.apiDomain` 决定：`q.{api_region}.amazonaws.com`或
+//! `runtime.{api_region}.kiro.dev`（默认）。
 //!
 //! 请求头使用 aws-sdk-js User-Agent 标识。请求体会在根对象上注入 `profileArn`。
 
@@ -194,16 +194,12 @@ mod tests {
     use super::inject_profile_arn;
     use serde_json::Value;
 
-    /// IDE 端点 UA 必须钉死在 [`IDE_UA_KIRO_VERSION`]，且与用量链路 SDK 版本一致。
-    ///
-    /// 上游把 UA 里的版本号当准入条件：发出不存在的 `KiroIDE-2.3.0`（`config.kiro_version`
-    /// 的默认值，语义上属于 kiro-cli）会被判 403 `User is not authorized to make this call.`
-    /// 版本号还必须与 SDK 版本成对——故一并断言，防止只改一处。
+    /// 检查 IDE 默认版本及 SDK 版本，避免误用旧配置的 CLI 版本。
     #[test]
     fn test_ide_user_agent_pins_version() {
         use crate::kiro::endpoint::RequestContext;
         use crate::kiro::kiro_version::{
-            CLI_DEFAULT_KIRO_VERSION, IDE_UA_KIRO_VERSION, USAGE_API_AWS_SDK_VERSION,
+            IDE_UA_KIRO_VERSION, USAGE_API_AWS_SDK_VERSION,
         };
         use crate::kiro::model::credentials::KiroCredentials;
         use crate::model::config::Config;
@@ -225,7 +221,7 @@ mod tests {
                 "UA 应钉死 IDE 版本 {IDE_UA_KIRO_VERSION}: {ua}"
             );
             assert!(
-                !ua.contains(&format!("KiroIDE-{}", CLI_DEFAULT_KIRO_VERSION)),
+                !ua.contains("KiroIDE-2.3.0"),
                 "UA 不应出现 kiro-cli 默认版本: {ua}"
             );
             assert!(
@@ -296,7 +292,7 @@ mod tests {
             token: "t",
             machine_id: "m",
             config: &config,
-            api_domain: Default::default(),
+            api_domain: crate::model::config::ApiDomain::Amazonaws,
         };
         let region = credentials.effective_api_region(&config).to_string();
 

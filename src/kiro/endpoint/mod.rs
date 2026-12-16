@@ -406,7 +406,7 @@ mod tests {
                 config: &config,
                 api_domain: config.api_domain,
             };
-            let host = format!("q.{expected_region}.amazonaws.com");
+            let host = format!("runtime.{expected_region}.kiro.dev");
 
             for endpoint in endpoints {
                 let api = endpoint
@@ -570,13 +570,52 @@ mod tests {
     }
 
     #[test]
-    fn test_api_domain_defaults_to_amazonaws() {
-        let config: Config = serde_json::from_str("{}").unwrap();
-        assert_eq!(config.api_domain, crate::model::config::ApiDomain::Amazonaws);
-        assert_eq!(
-            serde_json::to_value(&config).unwrap()["apiDomain"],
-            serde_json::json!("amazonaws")
-        );
+    fn test_api_domain_defaults_to_kiro() {
+        for config in [
+            Config::default(),
+            serde_json::from_str("{}").unwrap(),
+            serde_json::from_str(include_str!("../../../config.example.json")).unwrap(),
+        ] {
+            assert_eq!(config.default_endpoint, "ide");
+            assert_eq!(config.api_domain, ApiDomain::Kiro);
+            assert_eq!(serde_json::to_value(&config).unwrap()["apiDomain"], "kiro");
+            assert_eq!(
+                config.api_domain.management_host("us-east-1"),
+                "management.us-east-1.kiro.dev"
+            );
+        }
+    }
+
+    #[test]
+    fn test_explicit_amazonaws_keeps_legacy_host() {
+        let config: Config = serde_json::from_str(r#"{"apiDomain":"amazonaws"}"#).unwrap();
+        assert_eq!(config.api_domain, ApiDomain::Amazonaws);
+        assert_eq!(serde_json::to_value(&config).unwrap()["apiDomain"], "amazonaws");
+    }
+
+    #[test]
+    fn test_default_client_versions_in_requests() {
+        let config = Config::default();
+        let credentials = KiroCredentials::default();
+        let ctx = RequestContext {
+            credentials: &credentials,
+            token: "test-token",
+            machine_id: "test-machine",
+            config: &config,
+            api_domain: config.api_domain,
+        };
+        let client = reqwest::Client::new();
+        let user_agent = |endpoint: &dyn KiroEndpoint| {
+            let request = endpoint
+                .decorate_api(client.post(endpoint.api_url(&ctx)), &ctx)
+                .build()
+                .unwrap();
+            request.headers()["user-agent"].to_str().unwrap().to_owned()
+        };
+        let ide = user_agent(&IdeEndpoint::new());
+        assert!(ide.contains("KiroIDE-1.7.25-"));
+        assert!(ide.contains("md/nodejs#24.22.1"));
+        assert!(user_agent(&CliEndpoint::new()).contains("md/appVersion-3.10.2"));
     }
 
     #[test]

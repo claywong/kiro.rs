@@ -133,6 +133,7 @@ function LoadBalancingGroup() {
 
 function ApiDomainGroup() {
   const { data, isLoading } = useApiDomain()
+  const domain = data?.domain ?? 'kiro'
   const { mutate } = useSetApiDomain()
   const saver = useFieldSaver(mutate, reportSaveError)
 
@@ -144,11 +145,11 @@ function ApiDomainGroup() {
       <SettingSegments
         label="API 域名"
         hint={
-          data?.domain === 'kiro'
+          domain === 'kiro'
             ? '对话使用 runtime.{区域}.kiro.dev，管理接口使用 management.{区域}.kiro.dev'
-            : '发往 q.{区域}.amazonaws.com（kiro-rs 原默认）'
+            : '发往 q.{区域}.amazonaws.com'
         }
-        value={data?.domain ?? 'amazonaws'}
+        value={domain}
         options={[
           { value: 'amazonaws', label: '老域名', hint: 'q.{区域}.amazonaws.com' },
           { value: 'kiro', label: '新域名', hint: 'runtime.{区域}.kiro.dev' },

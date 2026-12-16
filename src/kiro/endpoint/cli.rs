@@ -21,7 +21,7 @@ pub const CLI_ENDPOINT_NAME: &str = "cli";
 /// token 刷新都按 `KiroIDE-<version>` 用它），两者是不同产品、版本号不同源。
 /// 此前共用同一字段，导致「为 CLI 对齐版本号」和「为 IDE 对齐版本号」互相打架。
 /// 与本文件其它写死的版本号（aws-sdk-rust / lang/rust）保持同一处维护。
-const AMAZON_Q_CLI_VERSION: &str = "2.3.0";
+const AMAZON_Q_CLI_VERSION: &str = "3.10.2";
 
 pub struct CliEndpoint;
 
