@@ -15,6 +15,14 @@ export interface CredentialRpmSummary {
   unlimitedCount: number
 }
 
+/** 额度全量汇总：未禁用凭据的缓存余额之和，covered/active 为采样覆盖率 */
+export interface CredentialQuotaSummary {
+  remaining: number
+  limit: number
+  covered: number
+  active: number
+}
+
 // 凭据状态响应
 export interface CredentialsStatusResponse {
   total: number
@@ -31,6 +39,7 @@ export interface CredentialsStatusResponse {
   stateCounts?: CredentialStateCounts
   /** RPM 全量汇总（不受分页/筛选影响） */
   rpmSummary?: CredentialRpmSummary
+  quotaSummary?: CredentialQuotaSummary
   /** 描述 metadata 字段、值类型和选项的 JSON Schema */
   metadataSchema: CredentialMetadataSchema
   credentials: CredentialStatusItem[]
@@ -153,7 +162,7 @@ export interface CredentialStatusItem {
   ttftEwmaMs?: number
   /** 已关联描述与当前值的凭据 metadata。 */
   metadata: CredentialStatusMetadata
-  /** 后端缓存的最近一次余额（5 分钟内） */
+  /** 后端缓存的最近一次余额（最长保留 30 分钟，新旧见 balanceUpdatedAt） */
   balance?: BalanceResponse
   /** 余额缓存的更新时间（Unix 秒） */
   balanceUpdatedAt?: number
@@ -690,6 +699,8 @@ export interface CredentialDistribution {
   cacheCreationTokens?: number
   cacheReadTokens?: number
   errors: number
+  /** 该账号时间窗内上游计量的 credit 消耗；旧版后端没有该字段 */
+  credits?: number
   /** 成功请求按 Anthropic 标准 API 价格折算的金额（美元）；旧版后端没有该字段 */
   standardCostUsd?: number
   /** 成功但模型未收录价格、未计入金额的请求数 */

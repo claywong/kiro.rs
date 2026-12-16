@@ -45,7 +45,7 @@ use super::types::{
     AuditSuspendedRequest, AuditSuspendedResponse, AvailableModelItem, AvailableModelsResponse, BalanceResponse, BatchAddProxyRequest,
     BatchImportEvent, CacheMeteringConfigResponse, CacheMeteringStatsResponse,
     CheckRateLimitRequest, CredentialMetadataDetail, CredentialMetadataSchemaConfig,
-    CredentialRpmSummary, CredentialStateCounts, CredentialStatusItem, CredentialsExportResponse, CredentialsQuery,
+    CredentialQuotaSummary, CredentialRpmSummary, CredentialStateCounts, CredentialStatusItem, CredentialsExportResponse, CredentialsQuery,
     CredentialsStatusResponse, CustomHeadersConfigResponse, CustomModelItem, CustomModelsConfigResponse, EnableOverageAllResult,
     ExportedAccount, ExportedCredentials, GitHubRateLimitInfo, ImageUpdateResponse,
     LoadBalancingModeResponse, LogGovernanceConfigResponse, ModelApiRetryConfigResponse,
@@ -59,7 +59,7 @@ use super::types::{
     SetQuotaResetRecoveryConfigRequest, SetSelfHealConfigRequest,
     SetUpdateConfigRequest, StartIdcLoginRequest, StartIdcLoginResponse, StartSocialLoginRequest,
     StartSocialLoginResponse, UpdateCheckInfo, UpdateConfigResponse, UpdateCredentialRequest,
-    ToolCompatibilityConfig, UpdateRefreshTokenRequest,
+    CreateResponseConfig, ToolCompatibilityConfig, UpdateRefreshTokenRequest,
 };
 // 本地新增类型单独成行，避免上游改动该块时反复冲突。
 use super::types::{
@@ -81,6 +81,16 @@ use super::types::{
 /// 宽限一轮后，即使某轮刷新慢（撞上游限流重试）也不会把面板打空。代价是展示的余额最旧
 /// 可能是 7.5 分钟前的 —— 余额本就是分钟级粒度的参考值，宽限一轮不影响扩容判断。
 const BALANCE_CACHE_TTL_SECS: i64 = 450;
+
+/// 列表展示余额的最长保留时间（秒），30 分钟。仅用于面板展示，不用于任何决策。
+///
+/// 后台刷新是串行的，凭据增长到 150+ 后一轮要 380～590s，超过 [`BALANCE_CACHE_TTL_SECS`]，
+/// 每个凭据在下一次被刷到之前就过期，面板出现「余额未查询」的滚动缺失带。
+/// 展示侧单独放宽：宁可显示几分钟前的余额（前端可用 `balanceUpdatedAt` 判断新旧），
+/// 也不让面板变空。凭据长期刷新失败时超过本时限仍会回到「未查询」。
+///
+/// 一键禁用超额、一键开超额、`get_balance` 命中判断仍用 TTL，避免拿陈旧余额做操作。
+const BALANCE_DISPLAY_MAX_AGE_SECS: i64 = 1800;
 
 /// 余额后台刷新周期的默认值（秒），5 分钟。TTL 必须比它宽，理由见 [`BALANCE_CACHE_TTL_SECS`]。
 /// 实际周期由上游的 `balanceRefreshIntervalSecs` 配置决定（main 里解析），本常量现在
@@ -903,7 +913,7 @@ impl AdminService {
             .map(|entry| {
                 let (balance, balance_updated_at) = balance_snapshot
                     .get(&entry.id)
-                    .filter(|c| (now_ts - c.cached_at) < BALANCE_CACHE_TTL_SECS as f64)
+                    .filter(|c| (now_ts - c.cached_at) < BALANCE_DISPLAY_MAX_AGE_SECS as f64)
                     .map(|c| (Some(c.data.clone()), Some(c.cached_at)))
                     .unwrap_or((None, None));
                 let metadata = credential_metadata_details(&entry.metadata, &metadata_schema);
@@ -971,8 +981,17 @@ impl AdminService {
         let mut dead_count = 0;
         let mut suspended_count = 0;
         let mut rpm_summary = CredentialRpmSummary::default();
+        let mut quota_summary = CredentialQuotaSummary::default();
         for c in &credentials {
             if !c.disabled {
+                quota_summary.active += 1;
+                if let Some(b) = c.balance.as_ref().filter(|b| {
+                    b.usage_limit > 0.0 && b.usage_limit.is_finite() && b.remaining.is_finite()
+                }) {
+                    quota_summary.covered += 1;
+                    quota_summary.limit += b.usage_limit;
+                    quota_summary.remaining += b.remaining.max(0.0);
+                }
                 rpm_summary.current += u64::from(c.rpm_current);
                 if c.rpm_limit == 0 {
                     rpm_summary.unlimited_count += 1;
@@ -1196,6 +1215,7 @@ impl AdminService {
             current_id: exposed_current_id,
             state_counts: Some(state_counts),
             rpm_summary: Some(rpm_summary),
+            quota_summary: Some(quota_summary),
             metadata_schema,
             credentials: result_credentials,
         }
@@ -3113,6 +3133,23 @@ impl AdminService {
         Ok(ToolCompatibilityConfig { mode })
     }
 
+    pub fn get_create_response_mode(&self) -> CreateResponseConfig {
+        CreateResponseConfig {
+            mode: self.token_manager.create_response_mode(),
+        }
+    }
+
+    pub fn set_create_response_mode(
+        &self,
+        req: CreateResponseConfig,
+    ) -> Result<CreateResponseConfig, AdminServiceError> {
+        let mode = self
+            .token_manager
+            .set_create_response_mode(req.mode)
+            .map_err(|error| AdminServiceError::InternalError(error.to_string()))?;
+        Ok(CreateResponseConfig { mode })
+    }
+
     /// 获取账号级 429 限流故障转移配置
     pub fn get_account_throttle_config(&self) -> AccountThrottleConfigResponse {
         AccountThrottleConfigResponse {
@@ -3883,6 +3920,12 @@ impl AdminService {
             in_use.push(proxy);
         }
         for cred in self.token_manager.credential_proxy_snapshot() {
+            // 已禁用的凭据不产生任何流量，其代理无需纳入健康检查：
+            // 登记进来只会以无认证的 autoDetected 条目污染代理池，
+            // 且会被前端随机分配抽到，导致导入/登录报网络错误。
+            if cred.disabled {
+                continue;
+            }
             for proxy in [cred.in_use_proxy, cred.recovery_proxy].into_iter().flatten() {
                 if !in_use.contains(&proxy) {
                     in_use.push(proxy);
@@ -5733,6 +5776,12 @@ mod tests {
             "Enterprise"
         );
         assert_eq!(subscription_type_from_title(None), "Free");
+    }
+
+    /// 展示用的最长保留时间必须不短于决策用 TTL，否则列表会比决策路径更早丢余额。
+    #[test]
+    fn balance_display_max_age_not_shorter_than_ttl() {
+        assert!(BALANCE_DISPLAY_MAX_AGE_SECS >= BALANCE_CACHE_TTL_SECS);
     }
 
     /// 余额缓存 TTL 必须显著宽于后台刷新周期，否则每轮末尾必然空窗。

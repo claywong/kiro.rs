@@ -715,6 +715,31 @@ function OrdersSection() {
     </tr>
   )
 
+  const renderUntrackedRow = (o: ShopOrder) => (
+    <tr key={o.id} className="border-b last:border-0 opacity-70">
+      <td className="py-2 pr-2 font-mono text-xs">{o.id.slice(0, 8)}</td>
+      <td className="py-2 pr-2">{o.product_name}</td>
+      <td className="py-2 pr-2 text-center">{o.delivered}/{o.quantity}</td>
+      <td className="py-2 pr-2 text-right">{money(o.amount)}</td>
+      <td className="py-2 pr-2"><StatusBadge status={o.status} /></td>
+      <td className="py-2 pr-2 text-xs text-muted-foreground">未纳管</td>
+      <td className="py-2 pl-2 text-right">
+        <Button size="sm" variant="outline" onClick={() => setDetailId(o.id)}>详情</Button>
+      </td>
+    </tr>
+  )
+
+  const rows = [
+    ...tracked.map((order) => ({
+      createdAt: Date.parse(order.createdAt ?? '') || 0,
+      element: renderRow(order),
+    })),
+    ...untracked.map((order) => ({
+      createdAt: Date.parse(order.created_at ?? '') || 0,
+      element: renderUntrackedRow(order),
+    })),
+  ].sort((a, b) => b.createdAt - a.createdAt)
+
   return (
     <div className="space-y-4">
       <div className="overflow-x-auto rounded-lg border">
@@ -731,21 +756,8 @@ function OrdersSection() {
             </tr>
           </thead>
           <tbody>
-            {tracked.map(renderRow)}
-            {untracked.map((o) => (
-              <tr key={o.id} className="border-b last:border-0 opacity-70">
-                <td className="py-2 pr-2 font-mono text-xs">{o.id.slice(0, 8)}</td>
-                <td className="py-2 pr-2">{o.product_name}</td>
-                <td className="py-2 pr-2 text-center">{o.delivered}/{o.quantity}</td>
-                <td className="py-2 pr-2 text-right">{money(o.amount)}</td>
-                <td className="py-2 pr-2"><StatusBadge status={o.status} /></td>
-                <td className="py-2 pr-2 text-xs text-muted-foreground">未纳管</td>
-                <td className="py-2 pl-2 text-right">
-                  <Button size="sm" variant="outline" onClick={() => setDetailId(o.id)}>详情</Button>
-                </td>
-              </tr>
-            ))}
-            {tracked.length === 0 && untracked.length === 0 && (
+            {rows.map(({ element }) => element)}
+            {rows.length === 0 && (
               <tr><td colSpan={7} className="py-8 text-center text-muted-foreground">暂无订单</td></tr>
             )}
           </tbody>
