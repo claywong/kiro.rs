@@ -1402,6 +1402,9 @@ pub struct ClientKeyItem {
     /// 是否系统密钥（由 config.json apiKey 同步，不可删除、可轮换）
     #[serde(default)]
     pub is_system: bool,
+    /// 本地特性：是否按请求头 `x-end-user-email` 的用户名选择分组
+    #[serde(default)]
+    pub route_by_end_user: bool,
 }
 
 /// 客户端 Key 列表响应
@@ -1493,6 +1496,9 @@ pub struct CreateClientKeyRequest {
     pub billing_mode: super::client_keys::BillingMode,
     #[serde(default)]
     pub max_calls: Option<u64>,
+    /// 本地特性：是否按请求头 `x-end-user-email` 的用户名选择分组（默认关闭）
+    #[serde(default)]
+    pub route_by_end_user: bool,
 }
 
 /// 创建客户端 Key 响应（明文 Key 仅在此处返回一次）
@@ -1515,6 +1521,9 @@ pub struct UpdateClientKeyRequest {
     pub group: Option<String>,
     pub billing_mode: Option<super::client_keys::BillingMode>,
     pub max_calls: Option<u64>,
+    /// 本地特性：按终端用户选分组的开关（None 表示不修改）
+    #[serde(default)]
+    pub route_by_end_user: Option<bool>,
 }
 
 /// 设置客户端 Key 的积分使用上限

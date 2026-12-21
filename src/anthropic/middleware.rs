@@ -56,6 +56,8 @@ pub struct AppState {
     pub custom_headers: Option<crate::model::custom_headers::CustomHeadersManager>,
     /// 上游内容过滤拒答自动回退管理器（热重载）
     pub refusal_fallback: Option<crate::model::refusal_fallback::RefusalFallbackManager>,
+    /// 本地特性：按终端用户选分组时，用于判断分组是否存在
+    pub end_user_groups: Option<crate::admin::SharedGroupManager>,
 }
 
 impl AppState {
@@ -83,7 +85,14 @@ impl AppState {
             trace_store: None,
             custom_headers: None,
             refusal_fallback: None,
+            end_user_groups: None,
         }
+    }
+
+    /// 注入分组注册表，供按终端用户选分组使用（本地特性）
+    pub fn with_end_user_groups(mut self, groups: Option<crate::admin::SharedGroupManager>) -> Self {
+        self.end_user_groups = groups;
+        self
     }
 
     /// 注入可与 Admin 控制面共享的 KiroProvider。
@@ -157,6 +166,17 @@ pub async fn auth_middleware(
         match mgr.verify_and_touch_ex(&presented) {
             KeyAuth::Ok(id) => {
                 let group = mgr.group_of(id);
+                // 本地特性：开启 routeByEndUser 的 Key 按终端用户邮箱选分组。
+                let group = match super::end_user_routing::route_group(
+                    mgr,
+                    state.end_user_groups.as_ref(),
+                    id,
+                    group,
+                    request.headers(),
+                ) {
+                    Ok(group) => group,
+                    Err(response) => return response,
+                };
                 let client_ip = auth::extract_client_ip(&request);
                 request.extensions_mut().insert(KeyContext {
                     key_id: id,

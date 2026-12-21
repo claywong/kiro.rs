@@ -63,6 +63,11 @@
   `dispatch-section.tsx` 只加一行 import 和一行组件。
 - **凭证近 1 分钟额度消耗**：`src/admin/recent_spend.rs` + `GET /api/admin/credentials/recent-spend`，
   凭证卡「1分钟耗」读数。计的是上游 credits 消耗速率，用于观测单凭证负载。
+- **按终端用户选分组**（2026-12-21）：规则全在 `src/anthropic/end_user_routing.rs`。客户端 Key 开启
+  `routeByEndUser` 后，按请求头 `x-end-user-email` 的用户名选同名分组，服务 g7 → 4code → kiro.rs 链路。
+  冲突面：`ClientKey` 加 `route_by_end_user` 字段（两处字面量）及独立 `impl` 块；`middleware.rs` 的
+  `AppState` 加 `end_user_groups` 字段和 `auth_middleware` 一处调用；`admin/types.rs`、`admin/handlers.rs`
+  的 Key 创建 / 更新 / 列表各加一个字段；`main.rs` 一行 `with_end_user_groups`；admin-ui 客户端 Key 编辑弹窗一个开关。
 
 ### 2026-07-31 kiroapp.io / kiroapp.cc 命名去歧义 + 独立路径合并
 

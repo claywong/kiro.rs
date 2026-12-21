@@ -38,6 +38,7 @@ mod websearch_loop;
 // 本地新增模块单独成行，避免上游增删 mod 时整体重排造成冲突。
 mod thinking_mode;
 pub mod conversation_id_stats;
+mod end_user_routing;
 
 #[cfg(test)]
 mod gateway_tests;

@@ -589,6 +589,8 @@ export interface ClientKeyItem {
   group?: string
   /** 是否系统密钥（由 config.json apiKey 同步，不可删除、可轮换） */
   isSystem: boolean
+  /** 本地特性：按请求头 x-end-user-email 的用户名选择分组 */
+  routeByEndUser?: boolean
 }
 
 export interface ClientKeysResponse {
@@ -633,6 +635,8 @@ export interface UpdateClientKeyRequest {
   group?: string
   billingMode?: ClientKeyBillingMode
   maxCalls?: number | null
+  /** 本地特性：按终端用户选分组的开关（不传表示不修改） */
+  routeByEndUser?: boolean
 }
 
 // ============ 用量统计 ============

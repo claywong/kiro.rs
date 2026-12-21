@@ -961,6 +961,18 @@ Admin API 创建示例（`POST /api/admin/client-keys` 请求体）：
 
 `PUT /api/admin/client-keys/{id}` 可使用 `{"billingMode":"calls","maxCalls":2000}` 修改次数额度；提供 `billingMode` 时，`maxCalls` 为 `null` 或省略均表示取消次数上限。仅更新名称、描述或分组时不改变计费配置。切换回积分模式传 `billingMode: "credits"`，积分额度仍由 `/api/admin/client-keys/{id}/max-credits` 设置。这里只管理计费用量和额度，不处理货币单价或支付。
 
+### 按终端用户选分组（本地特性）
+
+上游网关（如 sub2api）共用一把客户端 Key 时，可以让 kiro.rs 按终端用户把请求分到各自的分组。在「客户端 Key」编辑弹窗打开「按终端用户选分组」，或调用 `PUT /api/admin/client-keys/{id}`，请求体 `{"routeByEndUser":true}`。创建时也可以传 `routeByEndUser`。
+
+开启后，鉴权层读取请求头 `x-end-user-email`，取 `@` 前的部分并转小写作为用户名：
+
+- 存在同名分组：本次请求只调度该分组的账号。
+- 不存在同名分组，或请求没带该请求头：使用 Key 绑定的分组。
+- Key 也没有绑定分组：返回 HTTP 403 `permission_error`，不会放行到全部账号。
+
+未开启的 Key 忽略该请求头，行为不变。分组名必须用小写，与邮箱用户名一致，例如 `yaoxiaogang@g7.com.cn` 对应分组 `yaoxiaogang`。kiro.rs 不校验该请求头的来源，只适用于内部系统之间的调用。
+
 Admin 还提供：
 
 - Social 登录和 IdC / Enterprise 登录流程。

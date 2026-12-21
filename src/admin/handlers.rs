@@ -1217,6 +1217,7 @@ fn key_to_item(k: &super::client_keys::ClientKey) -> ClientKeyItem {
         max_credits: k.max_credits,
         group: k.group.clone(),
         is_system: k.is_system,
+        route_by_end_user: k.route_by_end_user,
     }
 }
 
@@ -1386,6 +1387,10 @@ pub async fn create_client_key(
     if let Some(v) = payload.max_credits {
         state.client_keys.set_max_credits(entry.id, Some(v));
     }
+    // 本地特性：按终端用户选分组
+    if payload.route_by_end_user {
+        state.client_keys.set_route_by_end_user(entry.id, true);
+    }
     Json(CreateClientKeyResponse {
         id: entry.id,
         key: entry.key,
@@ -1498,6 +1503,10 @@ pub async fn update_client_key(
             payload.billing_mode.map(|mode| (mode, payload.max_calls)),
         )
     {
+        // 本地特性：按终端用户选分组
+        if let Some(enabled) = payload.route_by_end_user {
+            state.client_keys.set_route_by_end_user(id, enabled);
+        }
         Json(SuccessResponse::new(format!("Key #{} 已更新", id))).into_response()
     } else {
         (

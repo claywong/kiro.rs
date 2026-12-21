@@ -6,6 +6,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 🧭 按终端用户选分组（本地特性）
+
+- 客户端 Key 新增 `routeByEndUser` 开关（默认关闭），可通过 Admin API 创建 / 更新接口和「客户端 Key」编辑弹窗设置，列表的分组列显示「按用户」标记。
+- 开启后按请求头 `x-end-user-email` 中 `@` 前的用户名（小写）选择同名分组；没有同名分组时回落到 Key 绑定的分组；Key 未绑定分组时返回 HTTP 403。
+- 未开启的 Key 忽略该请求头，原有分组隔离行为不变；`client_api_keys.json` 旧数据无需迁移。
+
 ## [0.9.11] - 2026-11-30
 
 主题：**Claude Code ToolSearch 结构化 `tool_reference` 透传、历史工具调用 ID 兼容映射，以及历史孤立或重复 `tool_result` 逐轮过滤**。本版汇总 `v0.9.10` 之后合并的 2 个 PR（#185、#186）与 1 笔边界加固提交（`594519d`），无需配置变更或数据迁移。

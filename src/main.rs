@@ -516,7 +516,8 @@ async fn main() {
     .with_cache_meter(Some(cache_meter.clone()))
     .with_trace_store(trace_store.clone())
     .with_custom_headers(Some(custom_headers_manager.clone()))
-    .with_refusal_fallback(Some(refusal_fallback_manager.clone()));
+    .with_refusal_fallback(Some(refusal_fallback_manager.clone()))
+    .with_end_user_groups(Some(group_manager.clone()));
     let anthropic_app = anthropic::router::create_router_with_state(anthropic_state);
 
     // 构建 Admin API 路由（配置了非空 adminApiKey 时启用）

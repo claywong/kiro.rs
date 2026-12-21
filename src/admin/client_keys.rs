@@ -73,6 +73,10 @@ pub struct ClientKey {
     /// None 表示不绑定分组，可使用全部账号。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// 是否按请求头 `x-end-user-email` 的用户名选择分组（本地特性，规则见
+    /// `anthropic::end_user_routing`）。老数据无此字段，默认 false。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub route_by_end_user: bool,
     /// 系统 Key（由 config.json apiKey 同步，不可删除、可轮换）。
     /// 老数据无此字段，默认 false。
     #[serde(default, skip_serializing_if = "is_false")]
@@ -216,6 +220,7 @@ impl ClientKeyManager {
             total_credits: 0.0,
             max_credits: None,
             group: group.filter(|g| !g.trim().is_empty()),
+            route_by_end_user: false,
             is_system: false,
         };
         inner.by_key.insert(plaintext, id);
@@ -263,6 +268,7 @@ impl ClientKeyManager {
                     total_credits: 0.0,
                     max_credits: None,
                     group: None,
+                    route_by_end_user: false,
                     is_system: true,
                 },
             );
@@ -602,6 +608,31 @@ impl ClientKeyManager {
 impl Default for ClientKeyManager {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// 本地特性：按终端用户选分组的开关，单独成块，避免与上游改动冲突。
+impl ClientKeyManager {
+    /// 指定 Key 是否开启按终端用户选分组（Key 不存在时返回 false）
+    pub fn route_by_end_user(&self, id: u64) -> bool {
+        self.inner
+            .read()
+            .entries
+            .get(&id)
+            .is_some_and(|e| e.route_by_end_user)
+    }
+
+    /// 设置按终端用户选分组的开关；Key 不存在时返回 false
+    pub fn set_route_by_end_user(&self, id: u64, enabled: bool) -> bool {
+        let mut inner = self.inner.write();
+        let Some(entry) = inner.entries.get_mut(&id) else {
+            return false;
+        };
+        if entry.route_by_end_user != enabled {
+            entry.route_by_end_user = enabled;
+            self.save_locked(&inner);
+        }
+        true
     }
 }
 

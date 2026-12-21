@@ -6,6 +6,8 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+// 本地特性：按终端用户选分组的开关
+import { Switch } from '@/components/ui/switch'
 import { Input } from '@/components/ui/input'
 import {
   Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue,
@@ -191,6 +193,7 @@ export function ClientKeysPage() {
   const [editMaxCredits, setEditMaxCredits] = useState('')
   const [editBillingMode, setEditBillingMode] = useState<ClientKeyBillingMode>('credits')
   const [editMaxCalls, setEditMaxCalls] = useState('')
+  const [editRouteByEndUser, setEditRouteByEndUser] = useState(false)
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -310,6 +313,7 @@ export function ClientKeysPage() {
     setEditMaxCredits(item.maxCredits != null ? String(item.maxCredits) : '')
     setEditBillingMode(item.billingMode)
     setEditMaxCalls(item.maxCalls != null ? String(item.maxCalls) : '')
+    setEditRouteByEndUser(item.routeByEndUser ?? false)
     setEditOpen(true)
   }
 
@@ -332,6 +336,7 @@ export function ClientKeysPage() {
         req: {
           name: editName.trim(), description: editDesc.trim(), group: editGroup.trim(),
           billingMode: editBillingMode, maxCalls,
+          routeByEndUser: editRouteByEndUser,
         },
       })
       // 仅在上限发生变化时才调用额度接口，避免无谓写入
@@ -565,12 +570,20 @@ export function ClientKeysPage() {
       {
         id: 'group',
         header: '分组',
-        cell: (k) =>
-          k.group ? (
-            <Badge variant="outline">{k.group}</Badge>
-          ) : (
-            <span className="text-[12px] text-muted-foreground">全部账号</span>
-          ),
+        cell: (k) => (
+          <div className="flex flex-wrap items-center gap-1">
+            {k.group ? (
+              <Badge variant="outline">{k.group}</Badge>
+            ) : (
+              <span className="text-[12px] text-muted-foreground">
+                {k.routeByEndUser ? '无回落分组' : '全部账号'}
+              </span>
+            )}
+            {k.routeByEndUser && (
+              <Badge variant="secondary" title="按请求头 x-end-user-email 的用户名选择同名分组">按用户</Badge>
+            )}
+          </div>
+        ),
       },
       {
         id: 'status',
@@ -1062,6 +1075,21 @@ export function ClientKeysPage() {
                 <p className="mt-1 text-[11px] text-muted-foreground">
                   绑定后仅调度该分组内账号（严格隔离）。选「不绑定」表示解除绑定。
                 </p>
+              </div>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <label htmlFor="edit-route-by-end-user" className="text-[12px] text-muted-foreground">按终端用户选分组</label>
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    开启后，取请求头 x-end-user-email 中 @ 前的用户名（小写），存在同名分组就用该分组；
+                    否则用上面绑定的分组；未绑定分组时拒绝请求。
+                  </p>
+                </div>
+                <Switch
+                  id="edit-route-by-end-user"
+                  checked={editRouteByEndUser}
+                  onCheckedChange={setEditRouteByEndUser}
+                  disabled={updateKey.isPending}
+                />
               </div>
               <BillingFields
                 id="edit-billing"
