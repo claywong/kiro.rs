@@ -11,6 +11,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - 客户端 Key 新增 `routeByEndUser` 开关（默认关闭），可通过 Admin API 创建 / 更新接口和「客户端 Key」编辑弹窗设置，列表的分组列显示「按用户」标记。
 - 开启后按请求头 `x-end-user-email` 中 `@` 前的用户名（小写）选择同名分组；没有同名分组时回落到 Key 绑定的分组；Key 未绑定分组时返回 HTTP 403。
 - 未开启的 Key 忽略该请求头，原有分组隔离行为不变；`client_api_keys.json` 旧数据无需迁移。
+- 用户分组存在但账号都被移走或禁用时，按未开通处理；分组有账号但都不支持请求的模型时，返回 HTTP 403 并说明原因。403 说明都含「独享账号」，便于 sub2api 的错误透传规则原样转给终端用户。
 
 ## [0.9.11] - 2026-11-30
 

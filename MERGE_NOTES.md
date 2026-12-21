@@ -68,6 +68,10 @@
   冲突面：`ClientKey` 加 `route_by_end_user` 字段（两处字面量）及独立 `impl` 块；`middleware.rs` 的
   `AppState` 加 `end_user_groups` 字段和 `auth_middleware` 一处调用；`admin/types.rs`、`admin/handlers.rs`
   的 Key 创建 / 更新 / 列表各加一个字段；`main.rs` 一行 `with_end_user_groups`；admin-ui 客户端 Key 编辑弹窗一个开关。
+  后续补充（同日）：分组为空或不支持请求模型时返回面向用户的 403。凭据统计放在独立子模块
+  `src/kiro/token_manager/end_user_group.rs`（`token_manager.rs` 只多一行 `mod end_user_group;`）；
+  `handlers.rs` 两处 `request_has_no_credentials` 分支开头各插入一段 `model_unsupported_response` 调用，
+  上游改这两个分支时保留该调用即可。
 
 ### 2026-07-31 kiroapp.io / kiroapp.cc 命名去歧义 + 独立路径合并
 

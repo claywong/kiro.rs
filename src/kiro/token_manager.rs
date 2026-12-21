@@ -42,6 +42,8 @@ mod session_affinity;
 // 本地新增模块单独成行，避免上游增删模块时反复冲突。
 mod session_affinity_switch;
 mod usage_ratio;
+// 本地特性：按终端用户选分组所需的分组凭据统计。
+mod end_user_group;
 
 pub use session_affinity::AffinityOutcome;
 pub use session_affinity_switch::{

@@ -167,12 +167,14 @@ pub async fn auth_middleware(
             KeyAuth::Ok(id) => {
                 let group = mgr.group_of(id);
                 // 本地特性：开启 routeByEndUser 的 Key 按终端用户邮箱选分组。
+                let tm = state.kiro_provider.as_ref().map(|p| p.token_manager().clone());
                 let group = match super::end_user_routing::route_group(
                     mgr,
                     state.end_user_groups.as_ref(),
                     id,
                     group,
                     request.headers(),
+                    |name| tm.as_ref().map(|t| t.end_user_enabled_credentials_in_group(name)),
                 ) {
                     Ok(group) => group,
                     Err(response) => return response,

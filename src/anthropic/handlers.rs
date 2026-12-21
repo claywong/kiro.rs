@@ -1441,6 +1441,16 @@ pub(super) async fn post_messages_with_native_reasoning(
 
     // 检查是否有可用凭据（无可用账号直接返回 401，避免创建 tracer 和写入日志）
     if request_has_no_credentials(&provider, &payload, key_ctx.group.as_deref()) {
+        // 本地特性：按终端用户选分组时，用户分组里没有账号支持该模型，明确告知用户。
+        if let Some(resp) = super::end_user_routing::model_unsupported_response(
+            state.client_keys.as_deref(),
+            &provider,
+            key_ctx.key_id,
+            key_ctx.group.as_deref(),
+            &payload.model,
+        ) {
+            return resp;
+        }
         tracing::warn!(
             model = %payload.model,
             group = ?key_ctx.group,
@@ -3378,6 +3388,16 @@ pub async fn post_messages_cc(
 
     // 检查是否有可用凭据（无可用账号直接返回 401，避免创建 tracer 和写入日志）
     if request_has_no_credentials(&provider, &payload, key_ctx.group.as_deref()) {
+        // 本地特性：按终端用户选分组时，用户分组里没有账号支持该模型，明确告知用户。
+        if let Some(resp) = super::end_user_routing::model_unsupported_response(
+            state.client_keys.as_deref(),
+            &provider,
+            key_ctx.key_id,
+            key_ctx.group.as_deref(),
+            &payload.model,
+        ) {
+            return resp;
+        }
         tracing::warn!(
             model = %payload.model,
             group = ?key_ctx.group,
