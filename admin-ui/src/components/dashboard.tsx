@@ -131,6 +131,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { GroupFilterSelect } from "@/components/group-select";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   DndContext,
@@ -1824,28 +1825,12 @@ export function Dashboard({ onLogout, embedded = false }: DashboardProps) {
                   </kbd>
                 )}
               </div>
-              <Select
-                value={groupFilter || "all"}
-                onValueChange={(v) => setGroupFilter(v === "all" ? "" : v)}
-              >
-                <SelectTrigger
-                  className="h-8 w-full rounded-md border-border bg-card px-2.5 text-xs sm:w-[130px]"
-                  title="按分组筛选凭据"
-                >
-                  {privacyMode && groupFilter && groupFilter !== "__none__"
-                    ? <span>分组已隐藏</span>
-                    : <SelectValue placeholder="全部分组" />}
-                </SelectTrigger>
-                <SelectContent align="end">
-                  <SelectItem value="all">全部分组</SelectItem>
-                  <SelectItem value="__none__">未分组</SelectItem>
-                  {groupOptions.map((g, index) => (
-                    <SelectItem key={g} value={g}>
-                      {privacyMode ? `分组 ${index + 1}` : g}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <GroupFilterSelect
+                value={groupFilter}
+                options={groupOptions}
+                onChange={setGroupFilter}
+                privacyMode={privacyMode}
+              />
 
               {/* 订阅分级筛选（多选） */}
               <DropdownMenu modal={false}>

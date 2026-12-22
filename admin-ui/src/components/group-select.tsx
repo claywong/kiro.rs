@@ -1,6 +1,7 @@
-import { memo } from 'react'
+import { memo, useRef, useState } from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -210,5 +211,101 @@ export const GroupMultiSelect = memo(function GroupMultiSelect({
         </p>
       )}
     </div>
+  )
+})
+
+/** 分组筛选下拉：分组多时可输入关键字过滤，回车选中第一项。
+ *  value：'' = 全部分组，'__none__' = 未分组，其余为分组名。
+ */
+export const GroupFilterSelect = memo(function GroupFilterSelect({
+  value,
+  options,
+  onChange,
+  privacyMode,
+}: {
+  value: string
+  options: string[]
+  onChange: (v: string) => void
+  privacyMode?: boolean
+}) {
+  const [keyword, setKeyword] = useState('')
+  const [open, setOpen] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  const all = [
+    { value: '', label: '全部分组' },
+    { value: NONE_VALUE, label: '未分组' },
+    ...options.map((g, i) => ({ value: g, label: privacyMode ? `分组 ${i + 1}` : g })),
+  ]
+  const needle = keyword.trim().toLowerCase()
+  const matched = all.filter((o) => o.label.toLowerCase().includes(needle))
+  const current =
+    privacyMode && value && value !== NONE_VALUE
+      ? '分组已隐藏'
+      : (all.find((o) => o.value === value)?.label ?? value)
+
+  const pick = (v: string) => {
+    onChange(v)
+    setOpen(false)
+  }
+
+  return (
+    <DropdownMenu
+      modal={false}
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        setKeyword('')
+        // 菜单打开时 Radix 会先聚焦内容区，下一帧再把焦点交给输入框
+        if (next) setTimeout(() => inputRef.current?.focus(), 0)
+      }}
+    >
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          title="按分组筛选凭据"
+          className="inline-flex h-8 w-full items-center justify-between gap-1 rounded-md border border-border bg-card px-2.5 text-xs hover:bg-accent sm:w-[130px]"
+        >
+          <span className="truncate">{current}</span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-52">
+        <Input
+          ref={inputRef}
+          value={keyword}
+          placeholder="输入分组名筛选"
+          className="mb-1 h-7 text-xs"
+          onChange={(e) => setKeyword(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') return
+            // 阻止菜单的首字母跳转抢走输入
+            e.stopPropagation()
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && matched[0]) {
+              e.preventDefault()
+              pick(matched[0].value)
+            }
+          }}
+        />
+        <div className="max-h-72 overflow-y-auto">
+          {matched.map((o) => (
+            <DropdownMenuItem
+              key={o.value || 'all'}
+              // 悬停默认会抢焦点，导致输入中断
+              onPointerMove={(e) => e.preventDefault()}
+              onPointerLeave={(e) => e.preventDefault()}
+              onSelect={() => pick(o.value)}
+              className="cursor-pointer justify-between hover:bg-accent"
+            >
+              <span className="truncate">{o.label}</span>
+              {o.value === value && <Check className="h-3.5 w-3.5 text-primary" />}
+            </DropdownMenuItem>
+          ))}
+          {matched.length === 0 && (
+            <p className="px-2 py-2 text-xs text-muted-foreground">没有匹配的分组</p>
+          )}
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 })
