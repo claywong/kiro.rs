@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import {
   getCredentials,
@@ -83,6 +84,15 @@ export function useCredentials(params?: CredentialQueryParams) {
     placeholderData: keepPreviousData,
     refetchInterval: 30000, // 每 30 秒刷新一次
   })
+}
+
+/** 凭据 id → 当前所属分组，供请求日志等按凭据展示分组 */
+export function useCredentialGroups(): Map<number, string[]> {
+  const { data } = useCredentials()
+  return useMemo(
+    () => new Map((data?.credentials ?? []).map((c) => [c.id, c.groups ?? []])),
+    [data],
+  )
 }
 
 /**

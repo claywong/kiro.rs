@@ -29,6 +29,7 @@ import {
 import { useTraces } from '@/hooks/use-traces'
 import { useClientKeys } from '@/hooks/use-client-keys'
 import { useGroupOptions } from '@/hooks/use-groups'
+import { useCredentialGroups } from '@/hooks/use-credentials'
 import { useUrlState } from '@/hooks/use-url-state'
 import {
   ConsoleTable,
@@ -1395,7 +1396,7 @@ function useSlashFocus(ref: React.RefObject<HTMLInputElement | null>) {
 }
 
 /** 表格列定义。默认 8 列，其余进列控制菜单 —— 12 列全摆开必然横向滚动。 */
-function useTraceColumns(): ConsoleColumn<TraceRecord>[] {
+function useTraceColumns(groups: Map<number, string[]>): ConsoleColumn<TraceRecord>[] {
   return useMemo(
     () => [
       {
@@ -1462,6 +1463,16 @@ function useTraceColumns(): ConsoleColumn<TraceRecord>[] {
             {r.affinity ? <AffinityBadge affinity={r.affinity} compact /> : <StickyMarker rec={r} />}
           </span>
         ),
+      },
+      {
+        id: 'group',
+        header: '分组',
+        hint: '最终凭据当前所属的分组（与分组筛选口径一致，不是请求发生时的快照）',
+        cell: (r) => {
+          const names = groups.get(r.finalCredentialId)
+          if (!names?.length) return <span className="text-muted-foreground/50">—</span>
+          return <Badge variant="outline">{names.join('、')}</Badge>
+        },
       },
       {
         id: 'chain',
@@ -1569,7 +1580,7 @@ function useTraceColumns(): ConsoleColumn<TraceRecord>[] {
         ),
       },
     ],
-    [],
+    [groups],
   )
 }
 
@@ -1637,7 +1648,7 @@ export function TraceLogPage() {
   const records = data?.records ?? []
   const total = data?.total ?? 0
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
-  const columns = useTraceColumns()
+  const columns = useTraceColumns(useCredentialGroups())
   const filterSession = (sessionId: string) => patchUrl({ session: sessionId, page: '0' })
   const filterIp = (ip: string) => patchUrl({ ip, page: '0' })
 
