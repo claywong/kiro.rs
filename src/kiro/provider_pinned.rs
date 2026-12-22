@@ -32,6 +32,7 @@ impl KiroProvider {
         &self,
         request_body: &str,
         credential_id: u64,
+        endpoint_override: Option<&str>,
     ) -> anyhow::Result<KiroCallResult> {
         let (token, credentials) = self
             .token_manager()
@@ -50,7 +51,11 @@ impl KiroProvider {
 
         let config = self.token_manager().config();
         let machine_id = machine_id::generate_from_credentials(&ctx.credentials, config);
-        let endpoint = self.endpoint_for(&ctx.credentials)?;
+        // 诊断用：临时指定端点（不落盘）。指定时不再走 CreateResponse，结果才能归因到该端点。
+        let endpoint = match endpoint_override {
+            Some(name) => self.endpoint_by_name(name)?,
+            None => self.endpoint_for(&ctx.credentials)?,
+        };
 
         let rctx = RequestContext {
             credentials: &ctx.credentials,
@@ -61,7 +66,11 @@ impl KiroProvider {
         };
 
         let client = self.client_for(&ctx.credentials)?;
-        let mode = self.create_response_mode();
+        let mode = if endpoint_override.is_some() {
+            CreateResponseMode::Off
+        } else {
+            self.create_response_mode()
+        };
 
         // always：直接走 CreateResponse，失败即失败（与「测试必须可归因」的目标一致）。
         let use_cr = mode == CreateResponseMode::Always;

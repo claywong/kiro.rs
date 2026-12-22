@@ -639,6 +639,10 @@ pub struct ModelTestRequest {
     /// 指定受测凭据；缺省表示走账号池调度（全局测试）。
     #[serde(default)]
     pub credential_id: Option<u64>,
+    /// 仅在指定 `credential_id` 时生效：临时覆盖该凭据的端点（ide / cli / runtime /
+    /// codewhisperer），不落盘。指定后跳过 CreateResponse，直接走所选端点。
+    #[serde(default)]
+    pub endpoint: Option<String>,
 }
 
 /// 真实模型请求测试结果。

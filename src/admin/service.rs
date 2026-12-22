@@ -1706,7 +1706,7 @@ impl AdminService {
                 // 指定了凭据就必须打在这张上（失败即失败），否则测试结果无法归因；
                 // 未指定才走账号池调度与故障转移。
                 let mut call = match request.credential_id {
-                    Some(id) => provider.call_api_pinned(&body, id).await,
+                    Some(id) => provider.call_api_pinned(&body, id, request.endpoint.as_deref()).await,
                     None => provider.call_api(&body, None, None, None, None).await,
                 }
                 .map_err(|error| AdminServiceError::UpstreamError(error.to_string()))?;

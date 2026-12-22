@@ -266,6 +266,14 @@ impl KiroProvider {
             .ok_or_else(|| anyhow::anyhow!("未知端点: {}", name))
     }
 
+    /// 按名称取已注册端点（诊断用：测试接口临时覆盖凭据端点）。
+    pub(super) fn endpoint_by_name(&self, name: &str) -> anyhow::Result<Arc<dyn KiroEndpoint>> {
+        self.endpoints
+            .get(name)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("未知端点: {}", name))
+    }
+
     // 本地新增：速刷号用户级 429 原号重试时的「端点轮换」支持。
     // 上游只按凭据固定端点请求；速刷号配额恢复快，可在同一张号上轮流用不同端点重试，
     // 顺序从凭据自身端点起头（如凭据是 cli：cli→ide→cli→ide…）。等上游实现端点轮换后移除。
