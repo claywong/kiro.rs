@@ -24,6 +24,8 @@ import {
   setToolCompatibilityMode,
   getCreateResponseMode,
   setCreateResponseMode,
+  getModelStatusRefresh,
+  setModelStatusRefresh,
   getAccountThrottleConfig,
   setAccountThrottleConfig,
   getRateLimitSameCredentialConfig,
@@ -385,6 +387,21 @@ export function useSetCreateResponseMode() {
       await queryClient.cancelQueries({ queryKey: ['createResponseMode'] })
       queryClient.setQueryData(['createResponseMode'], data)
     },
+  })
+}
+
+export function useModelStatusRefresh() {
+  return useQuery({
+    queryKey: ['modelStatusRefresh'],
+    queryFn: getModelStatusRefresh,
+  })
+}
+
+export function useSetModelStatusRefresh() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: setModelStatusRefresh,
+    onSuccess: (data) => queryClient.setQueryData(['modelStatusRefresh'], data),
   })
 }
 

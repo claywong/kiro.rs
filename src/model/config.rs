@@ -949,6 +949,14 @@ pub struct Config {
     #[serde(default = "default_model_cache_ttl_secs")]
     pub model_cache_ttl_secs: u64,
 
+    /// 是否定时刷新全部启用账号的模型列表（用于标记无 Claude 的账号，默认开启）
+    #[serde(default = "default_model_status_refresh_enabled")]
+    pub model_status_refresh_enabled: bool,
+
+    /// 上述定时刷新的间隔（秒，默认 1800）
+    #[serde(default = "default_model_status_refresh_interval_secs")]
+    pub model_status_refresh_interval_secs: u64,
+
     /// 是否开启非流式响应的 thinking 块提取（默认 true）
     ///
     /// 启用后，非流式响应中的 `<thinking>...</thinking>` 标签会被解析为
@@ -1276,6 +1284,14 @@ fn default_model_cache_ttl_secs() -> u64 {
     60 * 60
 }
 
+fn default_model_status_refresh_enabled() -> bool {
+    true
+}
+
+fn default_model_status_refresh_interval_secs() -> u64 {
+    30 * 60
+}
+
 fn default_update_auto_apply_time() -> String {
     "03:00".to_string()
 }
@@ -1378,6 +1394,8 @@ impl Default for Config {
             proxy_auto_rotate_enabled: default_proxy_auto_rotate_enabled(),
             proxy_direct_fallback_enabled: false,
             model_cache_ttl_secs: default_model_cache_ttl_secs(),
+            model_status_refresh_enabled: default_model_status_refresh_enabled(),
+            model_status_refresh_interval_secs: default_model_status_refresh_interval_secs(),
             extract_thinking: default_extract_thinking(),
             tool_compatibility_mode: default_tool_compatibility_mode(),
             create_response_mode: CreateResponseMode::default(),

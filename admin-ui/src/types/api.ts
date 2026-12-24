@@ -5,6 +5,8 @@ export interface CredentialStateCounts {
   quota: number
   dead: number
   suspended?: number
+  /** 启用且模型列表里没有 Claude 的账号数 */
+  noClaude?: number
   total: number
 }
 
@@ -117,6 +119,8 @@ export interface CredentialMetadataSchemaConfig {
 // 单个凭据状态
 export interface CredentialStatusItem {
   id: number
+  /** 模型列表中的 Claude 模型数；缺省表示还没查到模型列表 */
+  claudeModelCount?: number
   priority: number
   /** 每分钟请求数上限（0 = 不限速） */
   rpmLimit: number

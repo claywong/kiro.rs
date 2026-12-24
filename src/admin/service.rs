@@ -996,6 +996,7 @@ impl AdminService {
                     created_at: entry.created_at,
                     region: entry.region,
                     start_url: entry.start_url,
+                    claude_model_count: self.token_manager.claude_model_count(entry.id),
                 }
             })
             .collect();
@@ -1021,6 +1022,7 @@ impl AdminService {
         let mut quota_count = 0;
         let mut dead_count = 0;
         let mut suspended_count = 0;
+        let mut no_claude_count = 0;
         let mut rpm_summary = CredentialRpmSummary::default();
         let mut quota_summary = CredentialQuotaSummary::default();
         for c in &credentials {
@@ -1040,6 +1042,9 @@ impl AdminService {
                     rpm_summary.limit += u64::from(c.rpm_limit);
                 }
             }
+            if c.lacks_claude() {
+                no_claude_count += 1;
+            }
             match credential_state(c) {
                 "healthy" => healthy_count += 1,
                 "throttled" => throttled_count += 1,
@@ -1054,6 +1059,7 @@ impl AdminService {
             quota: quota_count,
             dead: dead_count,
             suspended: suspended_count,
+            no_claude: no_claude_count,
             total: credentials.len(),
         };
 
@@ -1108,6 +1114,7 @@ impl AdminService {
                         "dead" if credential_state(c) != "dead" => return false,
                         "overage" | "quota" if credential_state(c) != "quota" => return false,
                         "suspended" if credential_state(c) != "suspended" => return false,
+                        "no_claude" if !c.lacks_claude() => return false,
                         _ => {}
                     }
                 }

@@ -54,6 +54,7 @@ use super::{
 // 本地新增 handler 单独成行，不并入上游按字母排序的 use 块，避免上游改动时反复冲突。
 use super::recent_spend::credential_recent_spend;
 use super::session_affinity_switch::{get_session_affinity, set_session_affinity};
+use super::model_status::{get_model_status_refresh, set_model_status_refresh};
 
 /// 请求体最大大小限制 (50MB)
 ///
@@ -181,6 +182,10 @@ pub fn create_admin_router(state: AdminState) -> Router {
         )
         .route(
 
+            "/config/model-status-refresh",
+            get(get_model_status_refresh).put(set_model_status_refresh),
+        )
+        .route(
             "/config/model-api-retry",
             get(get_model_api_retry_config).put(set_model_api_retry_config),
         )

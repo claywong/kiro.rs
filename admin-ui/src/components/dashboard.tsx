@@ -174,6 +174,7 @@ import { BulkBar } from "@/components/console/bulk-bar";
 import {
   countByState,
   matchesStateFilter,
+  lacksClaude,
   type StateFilter,
 } from "@/components/console/credential-state";
 
@@ -2294,6 +2295,16 @@ export function Dashboard({ onLogout, embedded = false }: DashboardProps) {
                 active: stateFilter === "suspended",
                 onClick: () => setStateFilter("suspended"),
                 hint: "上游官方风控封号锁定（TEMPORARILY_SUSPENDED），不可自愈",
+              },
+              {
+                label: "无 Claude",
+                count:
+                  data?.stateCounts?.noClaude ??
+                  allCredentials.filter(lacksClaude).length,
+                tone: "warn",
+                active: stateFilter === "no_claude",
+                onClick: () => setStateFilter("no_claude"),
+                hint: "启用中但模型列表里没有 Claude；还没查到模型列表的账号不计入",
               },
             ]}
             trailing={

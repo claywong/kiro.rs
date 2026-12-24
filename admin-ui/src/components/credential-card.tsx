@@ -35,6 +35,7 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { SubscriptionBadge } from "@/components/subscription-badge";
+import { lacksClaude } from "@/components/console/credential-state";
 import {
   Dialog,
   DialogContent,
@@ -715,11 +716,16 @@ function CredentialCardImpl({
           冷却 {formatThrottleCountdown(throttleRemaining)}
         </Badge>
       )}
+      {lacksClaude(credential) && (
+        <Badge variant="warning" className="text-[11px]" title="上游模型列表里没有 Claude">
+          无 Claude
+        </Badge>
+      )}
     </>
   );
 
   const hasStatusBadges =
-    credential.disabled || isQuotaExceeded || isThrottled;
+    credential.disabled || isQuotaExceeded || isThrottled || lacksClaude(credential);
 
   const subscriptionTitle = balance?.subscriptionTitle ?? credential.subscriptionTitle;
   const subscriptionBadge = subscriptionTitle ? (

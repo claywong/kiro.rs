@@ -44,6 +44,9 @@ mod session_affinity_switch;
 mod usage_ratio;
 // 本地特性：按终端用户选分组所需的分组凭据统计。
 mod end_user_group;
+// 本地特性：账号的 Claude 模型状态与定时刷新。
+mod model_status;
+pub use model_status::MODEL_STATUS_INTERVAL_RANGE;
 
 pub use session_affinity::AffinityOutcome;
 pub use session_affinity_switch::{
@@ -1446,6 +1449,8 @@ pub struct MultiTokenManager {
     model_cache_generations: Mutex<HashMap<u64, u64>>,
     /// 全局代理变化时递增，阻止所有在途旧请求回填缓存。
     model_cache_epoch: AtomicU64,
+    /// 账号模型状态定时刷新设置（见 `model_status`）
+    model_status: model_status::ModelStatusSettings,
     /// 每个凭证的累计已用 credit（从 traces.db 统计），每分钟更新一次。
     /// 用于 credit_limit 过滤：已用 >= limit 的凭证不再调度。
     credit_usage_cache: Mutex<HashMap<u64, f64>>,
@@ -1945,6 +1950,7 @@ impl MultiTokenManager {
         let throttle_retry_delay_ms = config.account_throttle_retry_delay_ms;
         let throttle_hit_window_secs = config.account_throttle_hit_window_secs;
         let model_api_429_retry_enabled = config.model_api_429_retry_enabled;
+        let model_status = model_status::ModelStatusSettings::new(&config);
         let rpm_limit_enabled = config.account_rpm_limit_enabled;
         let rpm_limit = config.account_rpm_limit;
         let suspended_detection_enabled = config.suspended_detection_enabled;
@@ -2014,6 +2020,7 @@ impl MultiTokenManager {
             model_refresh_semaphore: Semaphore::new(4),
             model_cache_generations: Mutex::new(HashMap::new()),
             model_cache_epoch: AtomicU64::new(0),
+            model_status,
             credit_usage_cache: Mutex::new(HashMap::new()),
             session_affinity: SessionAffinity::new(
                 session_affinity_ttl_secs,
@@ -9824,6 +9831,35 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[tokio::test]
+    async fn claude_model_count_follows_scheduled_refresh() {
+        let manager = MultiTokenManager::new(
+            Config::default(),
+            vec![KiroCredentials::default(), KiroCredentials::default()],
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(manager.claude_model_count(1), None);
+        seed_model_cache(&manager, 2, &["claude-opus-5.5"]);
+        manager.set_test_models_fetcher(Arc::new(|id| {
+            Box::pin(async move {
+                if id == 1 {
+                    Ok(model_response(&["glm-5", "deepseek-3.2"]))
+                } else {
+                    anyhow::bail!("上游服务请求失败")
+                }
+            })
+        }));
+
+        manager.refresh_all_model_status().await;
+
+        assert_eq!(manager.claude_model_count(1), Some(0));
+        // 查询失败的账号保留上次结果，不会被标成无 Claude
+        assert_eq!(manager.claude_model_count(2), Some(1));
     }
 
     fn seed_model_cache(manager: &MultiTokenManager, id: u64, models: &[&str]) {

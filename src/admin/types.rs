@@ -62,6 +62,8 @@ pub struct CredentialStateCounts {
     pub quota: usize,
     pub dead: usize,
     pub suspended: usize,
+    /// 启用且模型列表里没有 Claude 的账号数（与上面的状态可重叠）
+    pub no_claude: usize,
     pub total: usize,
 }
 
@@ -258,6 +260,16 @@ pub struct CredentialStatusItem {
     /// SSO Start URL。重新登录时回填。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_url: Option<String>,
+    /// 模型列表中的 Claude 模型数；缺省表示还没查到模型列表
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claude_model_count: Option<usize>,
+}
+
+impl CredentialStatusItem {
+    /// 启用中且确认模型列表里没有 Claude（未查到模型列表不算）
+    pub fn lacks_claude(&self) -> bool {
+        !self.disabled && self.claude_model_count == Some(0)
+    }
 }
 
 /// 单个凭据 metadata 字段的可展示信息。

@@ -196,6 +196,7 @@ async fn main() {
     });
     let token_manager = Arc::new(token_manager);
     token_manager.start_model_cache_warmer();
+    token_manager.spawn_model_status_refresher();
     let mut kiro_provider = KiroProvider::new(
         token_manager.clone(),
         endpoints,

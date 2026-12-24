@@ -568,6 +568,23 @@ export async function setCreateResponseMode(mode: CreateResponseMode): Promise<C
   return data
 }
 
+export interface ModelStatusRefreshConfig {
+  enabled: boolean
+  intervalSecs: number
+}
+
+export async function getModelStatusRefresh(): Promise<ModelStatusRefreshConfig> {
+  const { data } = await api.get<ModelStatusRefreshConfig>('/config/model-status-refresh')
+  return data
+}
+
+export async function setModelStatusRefresh(
+  body: Partial<ModelStatusRefreshConfig>,
+): Promise<ModelStatusRefreshConfig> {
+  const { data } = await api.put<ModelStatusRefreshConfig>('/config/model-status-refresh', body)
+  return data
+}
+
 // 获取上游域名
 export async function getApiDomain(): Promise<{ domain: ApiDomain }> {
   const { data } = await api.get<{ domain: ApiDomain }>('/config/api-domain')
