@@ -1023,6 +1023,7 @@ impl AdminService {
         let mut dead_count = 0;
         let mut suspended_count = 0;
         let mut no_claude_count = 0;
+        let mut has_claude_count = 0;
         let mut rpm_summary = CredentialRpmSummary::default();
         let mut quota_summary = CredentialQuotaSummary::default();
         for c in &credentials {
@@ -1042,6 +1043,9 @@ impl AdminService {
                     rpm_summary.limit += u64::from(c.rpm_limit);
                 }
             }
+            if c.has_claude() {
+                has_claude_count += 1;
+            }
             if c.lacks_claude() {
                 no_claude_count += 1;
             }
@@ -1060,6 +1064,7 @@ impl AdminService {
             dead: dead_count,
             suspended: suspended_count,
             no_claude: no_claude_count,
+            has_claude: has_claude_count,
             total: credentials.len(),
         };
 
@@ -1115,6 +1120,7 @@ impl AdminService {
                         "overage" | "quota" if credential_state(c) != "quota" => return false,
                         "suspended" if credential_state(c) != "suspended" => return false,
                         "no_claude" if !c.lacks_claude() => return false,
+                        "has_claude" if !c.has_claude() => return false,
                         _ => {}
                     }
                 }

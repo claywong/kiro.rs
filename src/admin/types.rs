@@ -64,6 +64,8 @@ pub struct CredentialStateCounts {
     pub suspended: usize,
     /// 启用且模型列表里没有 Claude 的账号数（与上面的状态可重叠）
     pub no_claude: usize,
+    /// 启用且模型列表里有 Claude 的账号数（与上面的状态可重叠）
+    pub has_claude: usize,
     pub total: usize,
 }
 
@@ -266,6 +268,11 @@ pub struct CredentialStatusItem {
 }
 
 impl CredentialStatusItem {
+    /// 启用中且确认模型列表里有 Claude
+    pub fn has_claude(&self) -> bool {
+        !self.disabled && self.claude_model_count.is_some_and(|n| n > 0)
+    }
+
     /// 启用中且确认模型列表里没有 Claude（未查到模型列表不算）
     pub fn lacks_claude(&self) -> bool {
         !self.disabled && self.claude_model_count == Some(0)

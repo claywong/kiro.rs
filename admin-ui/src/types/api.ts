@@ -7,6 +7,8 @@ export interface CredentialStateCounts {
   suspended?: number
   /** 启用且模型列表里没有 Claude 的账号数 */
   noClaude?: number
+  /** 启用且模型列表里有 Claude 的账号数 */
+  hasClaude?: number
   total: number
 }
 

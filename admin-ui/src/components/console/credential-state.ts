@@ -240,13 +240,18 @@ export function countByState(
   return counts
 }
 
+/** 启用中且确认模型列表里有 Claude */
+export function hasClaude(c: CredentialStatusItem): boolean {
+  return !c.disabled && (c.claudeModelCount ?? 0) > 0
+}
+
 /** 启用中且确认模型列表里没有 Claude（未查到模型列表不算） */
 export function lacksClaude(c: CredentialStatusItem): boolean {
   return !c.disabled && c.claudeModelCount === 0
 }
 
 /** 状态账条各段对应的筛选键 */
-export type StateFilter = '' | 'healthy' | 'throttled' | 'quota' | 'dead' | 'suspended' | 'no_claude'
+export type StateFilter = '' | 'healthy' | 'throttled' | 'quota' | 'dead' | 'suspended' | 'no_claude' | 'has_claude'
 
 /** 某凭据是否命中状态筛选 */
 export function matchesStateFilter(
@@ -256,6 +261,7 @@ export function matchesStateFilter(
 ): boolean {
   if (!filter) return true
   if (filter === 'no_claude') return lacksClaude(c)
+  if (filter === 'has_claude') return hasClaude(c)
   const { state } = getDisposition(c, balance)
   switch (filter) {
     case 'healthy':

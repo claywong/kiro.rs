@@ -175,6 +175,7 @@ import {
   countByState,
   matchesStateFilter,
   lacksClaude,
+  hasClaude,
   type StateFilter,
 } from "@/components/console/credential-state";
 
@@ -2295,6 +2296,16 @@ export function Dashboard({ onLogout, embedded = false }: DashboardProps) {
                 active: stateFilter === "suspended",
                 onClick: () => setStateFilter("suspended"),
                 hint: "上游官方风控封号锁定（TEMPORARILY_SUSPENDED），不可自愈",
+              },
+              {
+                label: "有 Claude",
+                count:
+                  data?.stateCounts?.hasClaude ??
+                  allCredentials.filter(hasClaude).length,
+                tone: "ok",
+                active: stateFilter === "has_claude",
+                onClick: () => setStateFilter("has_claude"),
+                hint: "启用中且模型列表里有 Claude；额度用尽或冷却中的账号也计入",
               },
               {
                 label: "无 Claude",
