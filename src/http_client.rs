@@ -150,6 +150,13 @@ fn client_builder(
         }
     }
 
+    // 测试的桩服务都在本机。忽略开发机的环境/系统代理，否则请求经代理转发，连接复用断言会失败。
+    // 显式配置的代理在下面单独设置，不受影响。
+    #[cfg(test)]
+    {
+        builder = builder.no_proxy();
+    }
+
     if let Some(proxy_config) = proxy {
         let mut proxy = Proxy::all(&proxy_config.url)?;
 
