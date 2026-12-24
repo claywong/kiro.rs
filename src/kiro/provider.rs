@@ -1447,15 +1447,21 @@ impl KiroProvider {
                 continue;
             }
 
+            // 输入超长：直接返回类型化错误，不重试、不惩罚账号
+            if UpstreamContextOverflowError::matches(status.as_u16(), &body) {
+                Self::emit_attempt(
+                    sink, attempt, ctx.id, endpoint_name, Some(status.as_u16()),
+                    outcome::BAD_REQUEST, Some(&body), attempt_start,
+                );
+                return Err(UpstreamContextOverflowError.into());
+            }
+
             // 400 Bad Request - 请求问题，重试/切换凭据无意义
             if status.as_u16() == 400 {
                 Self::emit_attempt(
                     sink, attempt, ctx.id, endpoint_name, Some(400),
                     outcome::BAD_REQUEST, Some(&body), attempt_start,
                 );
-                if body.contains("CONTENT_LENGTH_EXCEEDS_THRESHOLD") {
-                    return Err(UpstreamContextOverflowError.into());
-                }
                 // Only a recognized history-signature failure can recover by removing
                 // history reasoning. This is not a credential failure and must not
                 // penalize the account. The retry consumes the existing attempt budget.

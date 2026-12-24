@@ -41,6 +41,19 @@ impl std::error::Error for UpstreamRateLimitError {}
 #[error("upstream context window exceeded")]
 pub struct UpstreamContextOverflowError;
 
+impl UpstreamContextOverflowError {
+    /// 上游表示「输入超长」的响应：旧格式是 400 + `CONTENT_LENGTH_EXCEEDS_THRESHOLD`，
+    /// 新格式是 413 + `context_length_exceeded`。换账号或重试都不会成功。
+    pub(crate) fn matches(status: u16, body: &str) -> bool {
+        match status {
+            400 => body.contains("CONTENT_LENGTH_EXCEEDS_THRESHOLD")
+                || body.contains("context_length_exceeded"),
+            413 => body.contains("context_length_exceeded"),
+            _ => false,
+        }
+    }
+}
+
 /// Model capacity is temporarily unavailable, independently of account health.
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("upstream model temporarily unavailable")]

@@ -939,7 +939,7 @@ pub(super) fn map_provider_error(err: Error) -> Response {
             StatusCode::BAD_REQUEST,
             Json(ErrorResponse::new(
                 "invalid_request_error",
-                "Context window is full. Reduce conversation history, system prompt, or tools.",
+                "prompt is too long. Context window is full. Reduce conversation history, system prompt, or tools.",
             )),
         )
             .into_response();
@@ -976,7 +976,7 @@ pub(super) fn map_provider_error(err: Error) -> Response {
             StatusCode::BAD_REQUEST,
             Json(ErrorResponse::new(
                 "invalid_request_error",
-                "Context window is full. Reduce conversation history, system prompt, or tools.",
+                "prompt is too long. Context window is full. Reduce conversation history, system prompt, or tools.",
             )),
         )
             .into_response();
@@ -4978,6 +4978,16 @@ mod tests {
         assert!(resp.headers().get(header::RETRY_AFTER).is_none());
     }
 
+    #[test]
+    fn context_overflow_matches_both_upstream_formats() {
+        use crate::kiro::error::UpstreamContextOverflowError as Overflow;
+        let new_format = r#"{"error":{"message":"Input content length exceeds threshold.","code":"context_length_exceeded"}}"#;
+        assert!(Overflow::matches(413, new_format));
+        assert!(Overflow::matches(400, r#"{"reason":"CONTENT_LENGTH_EXCEEDS_THRESHOLD"}"#));
+        assert!(!Overflow::matches(413, "payload too large"));
+        assert!(!Overflow::matches(500, new_format));
+    }
+
     #[tokio::test]
     async fn typed_context_overflow_maps_to_stable_400() {
         let resp = map_provider_error(crate::kiro::error::UpstreamContextOverflowError.into());
@@ -4990,7 +5000,7 @@ mod tests {
         assert!(body["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("Context window is full"));
+            .starts_with("prompt is too long"));
     }
 
     #[tokio::test]
