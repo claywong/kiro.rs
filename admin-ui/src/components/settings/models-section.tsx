@@ -22,6 +22,7 @@ import type { CustomModelItem, AvailableModelItem } from '@/types/api'
 import { ModelStatusSetting } from '@/components/settings/model-status-setting'
 import { CreateResponseSetting } from '@/components/settings/create-response-setting'
 import { ToolCompatibilitySetting } from '@/components/settings/tool-compatibility-setting'
+import { RedactionSetting } from '@/components/settings/redaction-setting'
 
 // ──── 厂商定义 ────────────────────────────────────────────────────────────
 
@@ -206,6 +207,7 @@ export function ModelsSection() {
       <ToolCompatibilitySetting />
       <CreateResponseSetting />
       <ModelStatusSetting />
+      <RedactionSetting />
       <SettingGroup
         title="Prompt Cache 提示词缓存"
         description="控制向客户端返回的用量中是否包含 Anthropic 格式的缓存计量"

@@ -388,6 +388,7 @@ async fn main() {
     let custom_headers_manager = model::custom_headers::CustomHeadersManager::new(
         config.custom_headers.clone(),
     );
+    anthropic::redact::init(&config_path);
     let refusal_fallback_manager = model::refusal_fallback::RefusalFallbackManager::new(
         config.refusal_fallback.clone(),
     );

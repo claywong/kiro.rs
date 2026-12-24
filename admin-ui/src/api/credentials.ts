@@ -1089,3 +1089,14 @@ export async function getRecentSpend(): Promise<RecentSpendResponse> {
   const { data } = await api.get<RecentSpendResponse>('/credentials/recent-spend')
   return data
 }
+
+// 请求内容脱敏全局开关
+export async function getRedaction(): Promise<{ enabled: boolean }> {
+  const { data } = await api.get<{ enabled: boolean }>('/config/redaction')
+  return data
+}
+
+export async function setRedaction(enabled: boolean): Promise<{ enabled: boolean }> {
+  const { data } = await api.put<{ enabled: boolean }>('/config/redaction', { enabled })
+  return data
+}

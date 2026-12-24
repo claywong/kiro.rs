@@ -39,6 +39,8 @@ mod websearch_loop;
 mod thinking_mode;
 pub mod conversation_id_stats;
 mod end_user_routing;
+pub(crate) mod redact;
+mod redact_restore;
 
 #[cfg(test)]
 mod gateway_tests;

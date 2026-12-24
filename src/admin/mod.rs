@@ -35,6 +35,7 @@ pub mod trace_db;
 pub mod recent_spend;
 pub mod session_affinity_switch;
 mod model_status;
+mod redaction;
 
 pub use client_keys::ClientKeyManager;
 pub use groups::{GroupManager, SharedGroupManager};

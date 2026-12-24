@@ -54,6 +54,7 @@ aes = "0.8"        # kiro.red 响应解密（AES-128-CBC）
 cbc = "0.1"        # CBC 分组模式 + PKCS7 填充
 md-5 = "0.10"      # kiro.red 请求签名（双重 MD5）与解密密钥派生
 redis = { version = "0.27", default-features = false, features = ["tokio-comp", "connection-manager"] }
+regex = "1"         # 本地新增：请求内容脱敏
 rust_decimal = { version = "1.43.0", default-features = false, features = ["std"] }
 
 [profile.fast]
@@ -67,3 +68,5 @@ strip = true
 # 时间调度测试用虚拟时钟（#[tokio::test(start_paused = true)]）；
 # test-util 不在 tokio 的 "full" 里，必须显式打开。
 tokio = { version = "1.0", features = ["full", "test-util"] }
+# 本地新增：脱敏中间件测试用 oneshot
+tower = { version = "0.5", features = ["util"] }

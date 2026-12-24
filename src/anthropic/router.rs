@@ -15,6 +15,8 @@ use crate::admin::usage_stats::{SharedAggregator, SharedRecorder};
 use crate::kiro::provider::KiroProvider;
 use crate::model::config::ToolCompatibilityMode;
 
+// 本地新增单独成行，避免上游改动时冲突。
+use super::redact::redact_middleware;
 use super::{
     cache_metering::SharedCacheMeter,
     handlers::{count_tokens, get_models, post_messages_cc_route, post_messages_route},
@@ -24,7 +26,7 @@ use super::{
 };
 
 /// 请求体最大大小限制 (50MB)
-const MAX_BODY_SIZE: usize = 50 * 1024 * 1024;
+pub(super) const MAX_BODY_SIZE: usize = 50 * 1024 * 1024;
 
 /// 创建带有 KiroProvider 的 Anthropic API 路由
 ///
@@ -107,6 +109,8 @@ pub fn create_router_with_state(state: AppState) -> Router {
         .route("/messages/count_tokens", post(count_tokens))
         .route("/chat/completions", post(post_chat_completions))
         .route("/responses", post(post_responses))
+        // 脱敏放在鉴权之前声明，执行时位于鉴权之后（未鉴权请求不做改写）。
+        .layer(middleware::from_fn(redact_middleware))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
@@ -117,6 +121,7 @@ pub fn create_router_with_state(state: AppState) -> Router {
     let cc_v1_routes = Router::new()
         .route("/messages", post(post_messages_cc_route))
         .route("/messages/count_tokens", post(count_tokens))
+        .layer(middleware::from_fn(redact_middleware))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
