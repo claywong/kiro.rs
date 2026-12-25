@@ -4086,6 +4086,7 @@ impl AdminService {
                     consecutive_failures: p.consecutive_failures,
                     auto_disabled: p.auto_disabled,
                     auto_detected: p.auto_detected,
+                    group: p.group,
                 }
             })
             .collect();
@@ -4118,6 +4119,7 @@ impl AdminService {
             consecutive_failures: entry.consecutive_failures,
             auto_disabled: entry.auto_disabled,
             auto_detected: entry.auto_detected,
+            group: entry.group,
         })
     }
 
@@ -4141,6 +4143,7 @@ impl AdminService {
                 consecutive_failures: e.consecutive_failures,
                 auto_disabled: e.auto_disabled,
                 auto_detected: e.auto_detected,
+                group: e.group,
             })
             .collect();
         (result, errors)
@@ -4162,6 +4165,13 @@ impl AdminService {
     pub fn set_proxy_enabled(&self, id: u64, enabled: bool) -> Result<(), AdminServiceError> {
         self.proxy_pool
             .set_enabled(id, enabled)
+            .map_err(|_| AdminServiceError::NotFound { id })
+    }
+
+    /// 设置代理分组；空值回到默认组
+    pub fn set_proxy_group(&self, id: u64, group: Option<String>) -> Result<(), AdminServiceError> {
+        self.proxy_pool
+            .set_group(id, group)
             .map_err(|_| AdminServiceError::NotFound { id })
     }
 
@@ -4301,7 +4311,6 @@ impl AdminService {
             return ProxyRotationResponse::default();
         }
 
-        let available = self.proxy_pool.assignable_urls();
         let credentials = self.token_manager.credential_proxy_snapshot();
 
         let mut result = ProxyRotationResponse::default();
@@ -4317,6 +4326,10 @@ impl AdminService {
             if cred.disabled {
                 continue;
             }
+            // 只在账号当前代理所属的分组内挑选目标
+            let available = self.proxy_pool.assignable_urls_for(
+                cred.in_use_proxy.as_ref().or(cred.recovery_proxy.as_ref()),
+            );
             let update = |target| ProxyRotationUpdate {
                 id: cred.id,
                 target,
@@ -4486,11 +4499,13 @@ impl AdminService {
 
         let target_ids: Vec<u64> = match credential_ids {
             Some(ids) if !ids.is_empty() => ids,
+            // 未指定账号时，已在分组代理上的账号保持不动
             _ => self
                 .token_manager
                 .snapshot()
                 .entries
                 .iter()
+                .filter(|c| !self.proxy_pool.is_grouped_url(c.proxy_url.as_deref()))
                 .map(|c| c.id)
                 .collect(),
         };

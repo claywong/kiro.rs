@@ -33,6 +33,7 @@ import {
   batchAddProxies,
   deleteProxy,
   setProxyEnabled,
+  setProxyGroup,
   getGlobalProxy,
   setGlobalProxy,
   checkProxy,
@@ -172,6 +173,23 @@ export function ProxyPoolDialog({ open, onOpenChange, onSelectProxy }: ProxyPool
     },
     onError: (err) => toast.error(`操作失败: ${extractErrorMessage(err)}`),
   })
+
+  const groupMutation = useMutation({
+    mutationFn: ({ id, group }: { id: number; group: string | null }) => setProxyGroup(id, group),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['proxy-pool'] })
+    },
+    onError: (err) => toast.error(`分组设置失败: ${extractErrorMessage(err)}`),
+  })
+
+  const handleEditGroup = (proxy: ProxyPoolEntry) => {
+    const input = window.prompt(
+      '代理分组（留空为默认组；有分组的代理不参与自动分配）',
+      proxy.group ?? '',
+    )
+    if (input === null) return
+    groupMutation.mutate({ id: proxy.id, group: input.trim() || null })
+  }
 
   const [checkingId, setCheckingId] = useState<number | null>(null)
   const checkMutation = useMutation({
@@ -479,6 +497,9 @@ export function ProxyPoolDialog({ open, onOpenChange, onSelectProxy }: ProxyPool
                       {proxy.label && (
                         <Badge variant="secondary" className="text-xs">{proxy.label}</Badge>
                       )}
+                      {proxy.group && (
+                        <Badge variant="outline" className="text-xs">分组：{proxy.group}</Badge>
+                      )}
                       {renderHealthBadge(proxy)}
                       {proxy.autoDetected && (
                         <Badge
@@ -520,6 +541,16 @@ export function ProxyPoolDialog({ open, onOpenChange, onSelectProxy }: ProxyPool
                     >
                       <Activity className="h-3 w-3 mr-1" />
                       {checkingId === proxy.id ? '测试中' : '测试'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={() => handleEditGroup(proxy)}
+                      disabled={groupMutation.isPending}
+                      title="设置代理分组"
+                    >
+                      分组
                     </Button>
                     {onSelectProxy && proxy.enabled && (
                       <Button

@@ -160,7 +160,7 @@ export function BatchImportDialog({ open, onOpenChange }: BatchImportDialogProps
       )
 
       // 可用的代理池条目（用于无代理凭据的随机分配）
-      const enabledProxies = proxyPool?.proxies.filter(p => p.enabled) ?? []
+      const enabledProxies = proxyPool?.proxies.filter(p => p.enabled && !p.group) ?? []
 
       // 本地预处理：代理分配 + 去重 + 校验 + 构造请求。
       // 不通过的行直接标终态；通过的收集进 toImport，记录其原始下标，
@@ -483,7 +483,7 @@ export function BatchImportDialog({ open, onOpenChange }: BatchImportDialogProps
             value={defaults}
             onChange={setDefaults}
             disabled={importing}
-            enabledProxyCount={proxyPool?.proxies.filter(p => p.enabled).length ?? 0}
+            enabledProxyCount={proxyPool?.proxies.filter(p => p.enabled && !p.group).length ?? 0}
           />
 
           {(importing || results.length > 0) && (

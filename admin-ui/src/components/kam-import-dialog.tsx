@@ -348,7 +348,7 @@ export function KamImportDialog({ open, onOpenChange }: KamImportDialogProps) {
       // autoDetected 条目 URL 不含账号密码（认证信息不可共享），抽到必然握手失败；
       // 与后端 assignable_urls 的口径保持一致。
       const enabledProxies = proxyPool?.proxies.filter(
-        p => p.enabled && !p.autoDetected && p.url.includes('@')
+        p => p.enabled && !p.group && !p.autoDetected && p.url.includes('@')
       ) ?? []
 
       // 本地预处理：跳过 error 账号、去重、校验、构造请求。
@@ -668,7 +668,7 @@ export function KamImportDialog({ open, onOpenChange }: KamImportDialogProps) {
               value={defaults}
               onChange={setDefaults}
               disabled={importing}
-              enabledProxyCount={proxyPool?.proxies.filter(p => p.enabled && !p.autoDetected && p.url.includes('@')).length ?? 0}
+              enabledProxyCount={proxyPool?.proxies.filter(p => p.enabled && !p.group && !p.autoDetected && p.url.includes('@')).length ?? 0}
               showSourceChannel
             />
           )}

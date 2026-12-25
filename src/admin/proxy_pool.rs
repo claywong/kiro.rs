@@ -22,6 +22,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+// 本地新增：代理分组独立成子模块，减少与上游冲突
+mod group;
+
 /// 健康检查探测端点：返回 204 No Content 的轻量公网地址，不依赖上游 Kiro。
 const PROXY_HEALTH_CHECK_URL: &str = "https://www.gstatic.com/generate_204";
 /// 单次探测超时（秒）
@@ -73,6 +76,9 @@ pub struct ProxyEntry {
     pub auto_detected: bool,
     #[serde(skip)]
     runtime_proxy: Option<ProxyConfig>,
+    /// 代理分组；None 为默认组，只有默认组参与自动分配
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -218,6 +224,7 @@ impl ProxyPoolManager {
             auto_disabled: false,
             auto_detected: false,
             runtime_proxy: None,
+            group: None,
         };
         entries.push(entry.clone());
         drop(entries);
@@ -258,6 +265,7 @@ impl ProxyPoolManager {
                 auto_disabled: false,
                 auto_detected: false,
                 runtime_proxy: None,
+                group: None,
             };
             entries.push(entry.clone());
             added.push(entry);
@@ -315,17 +323,6 @@ impl ProxyPoolManager {
             }) => GetUrlResult::NotShareable,
             Some(e) => GetUrlResult::Ok(e.url.clone()),
         }
-    }
-
-    /// 获取所有「可用于分配」的代理 URL：已启用且非 Unhealthy
-    pub fn assignable_urls(&self) -> Vec<String> {
-        self.entries
-            .lock()
-            .iter()
-            .filter(|e| e.enabled && e.health != ProxyHealth::Unhealthy
-                && (!e.auto_detected || (e.health == ProxyHealth::Healthy && e.runtime_proxy.as_ref().is_some_and(|proxy| proxy.username.is_none() && proxy.password.is_none() && proxy_address(&proxy.url) == proxy.url))))
-            .map(|e| e.url.clone())
-            .collect()
     }
 
     /// 判定指定 URL 在池内的可用性。
@@ -401,6 +398,7 @@ impl ProxyPoolManager {
                     auto_disabled: false,
                     auto_detected: true,
                     runtime_proxy: Some(proxy.clone()),
+                    group: None,
                 });
                 added += 1;
                 tracing::info!("检测到在用但未登记的代理，已自动登记进池: {}", mask_proxy_url(url));
@@ -658,6 +656,7 @@ mod tests {
             auto_disabled: false,
             auto_detected: false,
             runtime_proxy: None,
+            group: None,
         }
     }
 

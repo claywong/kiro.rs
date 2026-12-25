@@ -1115,6 +1115,9 @@ pub struct ProxyPoolEntry {
     pub auto_disabled: bool,
     /// 是否由自动检测登记（凭据或全局配置在用、但此前未登记到池内）
     pub auto_detected: bool,
+    /// 代理分组；缺省为默认组
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// 代理池列表响应

@@ -7,6 +7,8 @@ use axum::{
     routing::{delete, get, post, put},
 };
 
+// 本地新增单独成行
+use super::handlers::set_proxy_group;
 use super::{
     handlers::{
         add_credential, add_proxy, apply_image_update, assign_proxies_round_robin,
@@ -139,6 +141,8 @@ pub fn create_admin_router(state: AdminState) -> Router {
         .route("/proxy-pool/{id}", delete(delete_proxy))
         .route("/proxy-pool/{id}/enabled", post(set_proxy_enabled))
         .route("/proxy-pool/{id}/check", post(check_proxy))
+        // 本地新增：代理分组
+        .route("/proxy-pool/{id}/group", post(set_proxy_group))
         .route(
             "/config/load-balancing",
             get(get_load_balancing_mode).put(set_load_balancing_mode),

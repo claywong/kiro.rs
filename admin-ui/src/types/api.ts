@@ -342,6 +342,8 @@ export interface ProxyPoolEntry {
   autoDisabled: boolean
   /** 由自动检测登记（凭据或全局配置在用、但此前未登记到池内） */
   autoDetected: boolean
+  /** 代理分组；缺省为默认组，只有默认组参与自动分配 */
+  group?: string
 }
 
 // 代理池列表响应

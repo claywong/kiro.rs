@@ -526,6 +526,23 @@ pub async fn delete_proxy(
     }
 }
 
+/// POST /api/admin/proxy-pool/:id/group
+/// 设置代理分组，`group` 为 null 或空串时回到默认组
+pub async fn set_proxy_group(
+    State(state): State<AdminState>,
+    Path(id): Path<u64>,
+    Json(payload): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    let group = payload
+        .get("group")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    match state.service.set_proxy_group(id, group) {
+        Ok(_) => Json(SuccessResponse::new(format!("代理 #{} 分组已更新", id))).into_response(),
+        Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
+    }
+}
+
 /// POST /api/admin/proxy-pool/:id/enabled
 /// 设置代理启用/禁用
 pub async fn set_proxy_enabled(

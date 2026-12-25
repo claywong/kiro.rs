@@ -458,6 +458,12 @@ export async function setProxyEnabled(id: number, enabled: boolean): Promise<Suc
   return data
 }
 
+// 设置代理分组；null 回到默认组
+export async function setProxyGroup(id: number, group: string | null): Promise<SuccessResponse> {
+  const { data } = await api.post<SuccessResponse>(`/proxy-pool/${id}/group`, { group })
+  return data
+}
+
 // 分配代理给凭据
 export async function assignProxyToCredential(
   credentialId: number,

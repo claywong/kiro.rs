@@ -51,7 +51,7 @@ export function IdcLoginDialog({ open, onOpenChange, onSuccess, mode = 'builder-
     enabled: open,
   })
   const assignableProxies = (proxyPool?.proxies ?? []).filter(
-    (p) => p.enabled && p.health !== 'unhealthy',
+    (p) => p.enabled && !p.group && p.health !== 'unhealthy',
   )
 
   // 清理轮询定时器
