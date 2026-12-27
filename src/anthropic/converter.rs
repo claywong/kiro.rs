@@ -23,7 +23,7 @@ use super::types::{ContentBlock, ImageSource, MessagesRequest};
 
 use crate::image_resize::{ResizeConfig, maybe_shrink_image_cached};
 // 本地新增导入单独成行，避免上游按字母重排 use 块时反复冲突。
-use super::thinking_mode::backend_supports_xhigh_effort;
+use super::thinking_mode::{backend_supports_xhigh_effort, is_kimi_k3, kimi_k3_effort};
 
 /// 规范化 JSON Schema，修复 MCP 工具定义中常见的类型问题
 /// 规范化 JSON Schema，修复工具定义中常见的类型问题
@@ -419,7 +419,9 @@ fn reasoning_field_key(model_id: &str) -> ReasoningFieldStyle {
     // 与 map_model 的放行范围对齐：只认 gpt-5*，legacy gpt-4 之类不进这条分支。
     // grok-4.7 与 gpt-5* 同走 `reasoning` 键：其上游 schema 拒绝 `output_config`
     // （400 `property 'output_config' is not defined in the schema`），上游 2026-11 实测。
-    if model_id.to_ascii_lowercase().starts_with("gpt-5") || model_id.eq_ignore_ascii_case("grok-4.7")
+    if model_id.to_ascii_lowercase().starts_with("gpt-5")
+        || model_id.eq_ignore_ascii_case("grok-4.7")
+        || is_kimi_k3(model_id)
     {
         ReasoningFieldStyle::Reasoning
     } else {
@@ -447,6 +449,8 @@ fn reasoning_field_key(model_id: &str) -> ReasoningFieldStyle {
 /// bool 两态，「支持」与「output_config」同义），导致自定义模型指向 gpt-5.x 时下发
 /// `output_config` 撞上述 400，而直连同一后端却正常。
 ///
+/// Kimi K3 走 `reasoning` 键（`ListAvailableModels` 2026-12 实测声明）。
+///
 /// 其余（4.5 系、haiku，以及 deepseek / minimax / glm / qwen 等
 /// 非 Claude 模型）保守视为不支持——向它们下发会触发上游 400
 /// （`additionalModelRequestFields is not supported`）。
@@ -455,6 +459,7 @@ fn model_reasoning_field_style(model_id: &str) -> Option<ReasoningFieldStyle> {
     let m = model_id.to_ascii_lowercase();
     let builtin = m.starts_with("gpt-5")
         || m == "grok-4.7"
+        || is_kimi_k3(&m)
         || matches!(
             m.as_str(),
             "claude-opus-4.6" | "claude-opus-4.7" | "claude-opus-4.8" | "claude-sonnet-4.6"
@@ -604,6 +609,12 @@ fn normalize_effort_for_model(model_id: &str, raw_effort: &str) -> Option<String
         EffortTier::High
     } else if requested == EffortTier::Max && model_id.eq_ignore_ascii_case("grok-4.7") {
         EffortTier::XHigh
+    } else {
+        requested
+    };
+
+    let requested = if is_kimi_k3(model_id) {
+        EffortTier::parse(kimi_k3_effort(requested.as_str())).unwrap_or(requested)
     } else {
         requested
     };

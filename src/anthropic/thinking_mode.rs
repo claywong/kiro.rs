@@ -21,6 +21,20 @@
 //!
 //! @author wangzhong
 
+/// Kimi K3：Kiro 声明 `reasoning.effort`，档位只有 `low` / `high` / `max`（默认 `max`）。
+pub fn is_kimi_k3(backend_id: &str) -> bool {
+    backend_id.eq_ignore_ascii_case("kimi-k3")
+}
+
+/// 把通用档位收敛到 Kimi K3 的三档：`medium` 上调到 `high`，`xhigh` 上调到 `max`。
+pub fn kimi_k3_effort(effort: &str) -> &str {
+    match effort {
+        "medium" => "high",
+        "xhigh" => "max",
+        other => other,
+    }
+}
+
 /// 按 backend_id 判断该模型是否只支持 adaptive thinking。
 ///
 /// 传入的应是 [`crate::anthropic::converter::map_model`] 映射后的 backend_id
@@ -256,5 +270,36 @@ mod tests {
         assert!(!backend_requires_adaptive_thinking("claude-opus-4-5"));
         // 大小写与空白容错。
         assert!(backend_requires_adaptive_thinking("  Claude-Opus-5  "));
+    }
+
+    /// Kiro `ListAvailableModels`（2026-12 实测）：kimi-k3 走 `reasoning.effort`，
+    /// 档位只有 low / high / max。
+    #[test]
+    fn kimi_k3_forwards_effort_on_reasoning_key() {
+        use crate::anthropic::converter::convert_request;
+        for (effort, expected) in [
+            ("none", "high"),
+            ("low", "low"),
+            ("medium", "high"),
+            ("high", "high"),
+            ("xhigh", "max"),
+            ("max", "max"),
+        ] {
+            let req: crate::anthropic::types::MessagesRequest =
+                serde_json::from_value(serde_json::json!({
+                    "model": "kimi-k3",
+                    "max_tokens": 1024,
+                    "messages": [{"role": "user", "content": "test"}],
+                    "thinking": {"type": "adaptive"},
+                    "output_config": {"effort": effort}
+                }))
+                .unwrap();
+            let fields = convert_request(&req)
+                .unwrap()
+                .additional_model_request_fields
+                .expect("kimi-k3 应下发 effort");
+            assert!(fields.output_config.is_none(), "{effort}");
+            assert_eq!(fields.reasoning.unwrap().effort, expected, "{effort}");
+        }
     }
 }
