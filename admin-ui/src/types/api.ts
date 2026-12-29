@@ -21,6 +21,8 @@ export interface CredentialRpmSummary {
 
 /** 额度全量汇总：未禁用凭据的缓存余额之和，covered/active 为采样覆盖率 */
 export interface CredentialQuotaSummary {
+  /** 含 Claude 模型的账号剩余额度之和 */
+  claudeRemaining: number
   remaining: number
   limit: number
   covered: number

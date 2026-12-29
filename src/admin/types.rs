@@ -69,37 +69,8 @@ pub struct CredentialStateCounts {
     pub total: usize,
 }
 
-/// 凭据 RPM 全量汇总（额度汇总见 quota_alerts 的 PoolOverview，不在此重复）
-///
-/// 只统计未禁用凭据；`rpm_limit == 0`（不限）的凭据不计入上限总值，单独计数。
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CredentialRpmSummary {
-    /// 未禁用凭据当前 60 秒已用请求数之和
-    pub current: u64,
-    /// 未禁用且设了上限的凭据 RPM 上限之和
-    pub limit: u64,
-    /// 未禁用且 RPM 不限的凭据数
-    pub unlimited_count: usize,
-}
-
-/// 凭据额度汇总
-///
-/// 只统计未禁用凭据，余额取自 `balance_cache`（与列表每行显示的余额同源），
-/// 所以新增凭据查到余额后立即计入，不必等后台整轮刷新。没有缓存余额的凭据
-/// 不计入总量，用 `covered / active` 表示采样覆盖率。
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CredentialQuotaSummary {
-    /// 剩余额度之和（单个账号超额为负时按 0 计，避免抵消其它账号）
-    pub remaining: f64,
-    /// 总额度之和
-    pub limit: f64,
-    /// 有缓存余额的未禁用凭据数
-    pub covered: usize,
-    /// 未禁用凭据数
-    pub active: usize,
-}
+// 本地新增类型单独放在 quota_summary 模块。
+pub use super::quota_summary::{CredentialQuotaSummary, CredentialRpmSummary};
 
 /// 凭据列表查询参数（支持分页、搜索、分组、状态、排序）
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -813,102 +784,16 @@ pub struct SetAccountThrottleConfigRequest {
     pub hit_window_secs: Option<u64>,
 }
 
-/// 用户级 429「原号重试」配置响应
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RateLimitSameCredentialConfigResponse {
-    /// 按账号类型（metadata.type）配置的原号重试次数；未列出的类型为 0
-    pub retries: std::collections::BTreeMap<String, u32>,
-    /// 原号重试之间的固定间隔（毫秒）
-    pub retry_delay_ms: u64,
-    /// 可用账号类型的键列表，供前端渲染表单（避免前端硬编码）
-    pub known_types: Vec<String>,
-    /// 单个账号允许配置的最大重试次数
-    pub max_retries_per_type: u32,
-}
-
-/// 更新用户级 429「原号重试」配置
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetRateLimitSameCredentialConfigRequest {
-    /// 按账号类型的重试次数表；整表替换语义，缺省表示不修改
-    #[serde(default)]
-    pub retries: Option<std::collections::BTreeMap<String, u32>>,
-    /// 固定重试间隔（毫秒）；缺省表示不修改，50..=60000
-    #[serde(default)]
-    pub retry_delay_ms: Option<u64>,
-}
-
-/// 速刷号小模型排除配置响应
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SpeedCredentialsExcludeConfigResponse {
-    /// 速刷号是否不接 haiku 系列
-    pub exclude_haiku: bool,
-    /// 速刷号是否不接 sonnet 系列
-    pub exclude_sonnet: bool,
-}
-
-/// 更新速刷号小模型排除配置
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetSpeedCredentialsExcludeConfigRequest {
-    /// 是否排除 haiku 系列；缺省表示不修改
-    #[serde(default)]
-    pub exclude_haiku: Option<bool>,
-    /// 是否排除 sonnet 系列；缺省表示不修改
-    #[serde(default)]
-    pub exclude_sonnet: Option<bool>,
-}
-
-/// 速刷号最小 token 门槛配置响应
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SpeedCredentialsMinTokensConfigResponse {
-    /// 是否启用最小 token 门槛
-    pub enabled: bool,
-    /// 门槛值：输入 token 低于此值的请求不走速刷号
-    pub min_tokens: u64,
-}
-
-/// 更新速刷号最小 token 门槛配置
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetSpeedCredentialsMinTokensConfigRequest {
-    /// 是否启用；缺省表示不修改
-    #[serde(default)]
-    pub enabled: Option<bool>,
-    /// 门槛值（1..=10000000）；缺省表示不修改
-    #[serde(default)]
-    pub min_tokens: Option<u64>,
-}
-
-/// 短速刷配置响应
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ShortSpeedConfigResponse {
-    /// 是否启用首字超时
-    pub first_token_timeout_enabled: bool,
-    /// 首字超时（秒）
-    pub first_token_timeout_secs: u64,
-    /// 是否在全部端点间随机选择
-    pub random_endpoint: bool,
-}
-
-/// 更新短速刷配置
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetShortSpeedConfigRequest {
-    /// 是否启用首字超时；缺省表示不修改
-    #[serde(default)]
-    pub first_token_timeout_enabled: Option<bool>,
-    /// 首字超时秒数（1..=50）；缺省表示不修改
-    #[serde(default)]
-    pub first_token_timeout_secs: Option<u64>,
-    /// 是否随机端点；缺省表示不修改
-    #[serde(default)]
-    pub random_endpoint: Option<bool>,
-}
+pub use super::speed_config_types::{
+    RateLimitSameCredentialConfigResponse,
+    SetRateLimitSameCredentialConfigRequest,
+    SpeedCredentialsExcludeConfigResponse,
+    SetSpeedCredentialsExcludeConfigRequest,
+    SpeedCredentialsMinTokensConfigResponse,
+    SetSpeedCredentialsMinTokensConfigRequest,
+    ShortSpeedConfigResponse,
+    SetShortSpeedConfigRequest,
+};
 
 /// 普通模型 API 429 自动重试配置响应
 #[derive(Debug, Serialize)]

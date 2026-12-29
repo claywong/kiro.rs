@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils'
 import type { CredentialQuotaSummary, CredentialRpmSummary, RecentSpendResponse } from '@/types/api'
 
 /**
- * 账号池额度信息：剩余额度 / 整体使用率 / 采样个数 / RPM / 近 1 分钟消耗汇总。
+ * 账号池额度信息：含 Claude 剩余额度、有效剩余额度、总额度 / 整体使用率 / 采样个数 / RPM / 近 1 分钟消耗汇总。
  *
  * 额度来自凭据列表接口的 quotaSummary：后端对全部未禁用凭据的缓存余额求和，
  * 与列表每行显示的余额同源，新增凭据查到余额后随列表刷新立即计入，
@@ -80,16 +80,19 @@ export function QuotaOverviewSummary({
         </Metric>
 
         <Metric
-          label="剩余额度"
-          title={
-            hasData
-              ? `剩余 = 总额度 − 已用（credits，单个账号超额按 0 计）\n已用 ${fmt(used)} / 总额度 ${fmt(quota.limit)}`
-              : '剩余 = 总额度 − 已用（credits）'
-          }
+          label="含 Claude 模型剩余额度 / 有效剩余额度 / 总额度"
+          title={[
+            '单位 credits；只统计启用账号，单个账号超额按 0 计',
+            '含 Claude：模型列表里有 Claude 的账号剩余之和（无 Claude、未查到模型列表的不计）',
+            '有效剩余：全部启用账号剩余之和',
+            hasData ? `总额度：全部启用账号额度之和（已用 ${fmt(used)}）` : '总额度：全部启用账号额度之和',
+          ].join('\n')}
         >
           <span className="font-mono text-sm font-semibold tabular-nums">
             {hasData ? (
               <>
+                {fmt(quota.claudeRemaining)}
+                <span className="text-muted-foreground"> / </span>
                 {fmt(quota.remaining)}
                 <span className="text-muted-foreground"> / {fmt(quota.limit)}</span>
               </>

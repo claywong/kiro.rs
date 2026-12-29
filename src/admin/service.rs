@@ -1028,14 +1028,7 @@ impl AdminService {
         let mut quota_summary = CredentialQuotaSummary::default();
         for c in &credentials {
             if !c.disabled {
-                quota_summary.active += 1;
-                if let Some(b) = c.balance.as_ref().filter(|b| {
-                    b.usage_limit > 0.0 && b.usage_limit.is_finite() && b.remaining.is_finite()
-                }) {
-                    quota_summary.covered += 1;
-                    quota_summary.limit += b.usage_limit;
-                    quota_summary.remaining += b.remaining.max(0.0);
-                }
+                quota_summary.add_active(c.balance.as_ref(), c.has_claude());
                 rpm_summary.current += u64::from(c.rpm_current);
                 if c.rpm_limit == 0 {
                     rpm_summary.unlimited_count += 1;
