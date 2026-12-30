@@ -46,6 +46,9 @@ mod usage_ratio;
 mod end_user_group;
 // 本地特性：账号的 Claude 模型状态与定时刷新。
 mod model_status;
+// 本地特性：新增 / 导入凭据时固定 machineId 的测试。
+#[cfg(test)]
+mod machine_id_on_add;
 pub use model_status::MODEL_STATUS_INTERVAL_RANGE;
 
 pub use session_affinity::AffinityOutcome;
@@ -5420,6 +5423,14 @@ impl MultiTokenManager {
             new_cred.refresh_token.as_deref().map(sha256_hex)
         };
 
+        // 本地特性：没带 machineId 时入库即生成，避免下次重启前随 refreshToken 轮换而变化。
+        // 按导入的原始凭据派生，与上面验证刷新时实际发出的机器码一致。
+        // 所有添加路径（单条 / 批量导入 / 供应商导入 / 登录回调）都经过这里。
+        let fixed_machine_id = new_cred
+            .machine_id
+            .clone()
+            .unwrap_or_else(|| machine_id::generate_from_credentials(&new_cred, &self.config));
+
         // 4. 分配新 ID。必须使用单调计数器，不能按当前 entries 最大值重算；
         // 否则删除最后一个账号后再添加会复用旧 ID，导致 trace/usage/kiro_stats
         // 这类按 credential_id 聚合的历史被新账号继承。
@@ -5445,7 +5456,7 @@ impl MultiTokenManager {
         validated_cred.region = new_cred.region;
         validated_cred.auth_region = new_cred.auth_region;
         validated_cred.api_region = new_cred.api_region;
-        validated_cred.machine_id = new_cred.machine_id;
+        validated_cred.machine_id = Some(fixed_machine_id);
         validated_cred.email = new_cred.email;
         validated_cred.proxy_url = new_cred.proxy_url;
         validated_cred.proxy_username = new_cred.proxy_username;
