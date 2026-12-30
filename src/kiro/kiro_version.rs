@@ -24,8 +24,9 @@ pub const IDE_UA_KIRO_VERSION: &str = "1.7.43";
 /// 管理接口沿用固定版本，不受用户单独配置的对话版本影响。
 pub const USAGE_API_KIRO_VERSION: &str = IDE_UA_KIRO_VERSION;
 
-/// 保留本项目现有的 SDK 协议版本。
-pub const USAGE_API_AWS_SDK_VERSION: &str = "1.0.34";
+/// 与 [`IDE_UA_KIRO_VERSION`] 配套的 aws-sdk-js 版本（取自官方 1.7.43 安装包里
+/// `@aws/codewhisperer-streaming-client` 的最高版本）。升级时两个常量一起改。
+pub const USAGE_API_AWS_SDK_VERSION: &str = "1.0.44";
 
 /// 官方 IDE 新服务（KiroRuntime，`runtime.{region}.kiro.dev`）客户端的 SDK 版本，
 /// 出现在 `aws-sdk-js/<v>` 与 `api/kiroruntime#<v>`。
